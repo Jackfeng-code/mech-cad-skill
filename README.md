@@ -40,7 +40,7 @@ ln -s "$(pwd -P)/skills/cad-modeling-standards" "$HOME/.agents/skills/"
 
 ## 快速运行
 
-从本仓库根目录运行。检查 STL 需要 Python 和 NumPy。SciPy 可选，用于凸体精查。STEP 检查需要 CadQuery。
+从本仓库根目录运行。检查 STL 需要 Python 和 NumPy。SciPy 可选，用于凸体精查。STEP 检查优先使用可选的 `build123d`，缺少时回退到 `cadquery`。两个后端都无法导入时，STEP 检查返回 REVIEW（退出码 2）。
 
 ```sh
 python skills/cad-modeling-standards/scripts/check.py body.stl cover.stl
@@ -49,6 +49,6 @@ python skills/cad-modeling-standards/scripts/render_views.py body.stl cover.stl 
 python skills/cad-modeling-standards/tests/selftest.py
 ```
 
-将示例 STL 文件名替换为实际导出的模型路径。每个文件包含一个零件，装配模型使用共同坐标和 mm。四视图 PNG 用于人工验收，需要可选的 Matplotlib。回归测试自动生成并清理临时文件。检查参数及退出码见[校验说明](skills/cad-modeling-standards/references/check.md)。
+将示例 STL 文件名替换为实际导出的模型路径。每个文件包含一个零件，装配模型使用共同坐标和 mm。四视图 PNG 用于人工验收，需要可选的 Matplotlib。回归测试自动生成并清理临时文件，安装 `build123d` 后也会测试 STEP 干涉、分离和接触。检查参数及退出码见[校验说明](skills/cad-modeling-standards/references/check.md)。
 
 本项目采用 [MIT 协议](LICENSE)。

@@ -131,13 +131,34 @@ scope=static units=mm geometry-only
 PASS 1:seam.stl faces=12 edges=closed convex=yes topology_weld_mm=1e-05
 RESULT PASS checked=geometry_for_1 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=0
+CASE step-base.step step-hit.step
+scope=static units=mm geometry-only
+PASS 1:step-base.step STEP valid
+PASS 2:step-hit.step STEP valid
+FAIL 1:step-base.step <> 2:step-hit.step STEP interference volume_mm3=0.5
+RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=1
+CASE step-base.step step-clear.step
+scope=static units=mm geometry-only
+PASS 1:step-base.step STEP valid
+PASS 2:step-clear.step STEP valid
+PASS 1:step-base.step <> 2:step-clear.step STEP separated minimum_distance_mm=0.25
+RESULT PASS checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=0
+CASE step-base.step step-touch.step
+scope=static units=mm geometry-only
+PASS 1:step-base.step STEP valid
+PASS 2:step-touch.step STEP valid
+REVIEW 1:step-base.step <> 2:step-touch.step STEP contact or near contact minimum_distance_mm=0
+RESULT REVIEW checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,pair_1_2_resolution,strength,tool_access,wall_extraction
+exit=2
 CASE render_views.py base.stl clear.stl --out assembly_4view.png
 PASS: wrote assembly_4view.png (2 part(s))
 exit=0
-PNG verified: 1760x1334, 61166 bytes
+PNG verified: 1760x1334, 58772 bytes
 CASE part.stl
 scope=static units=mm geometry-only
 PASS 1:part.stl faces=12 edges=closed convex=yes
 RESULT PASS checked=geometry_for_1 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=0
-23/23 cases passed, temporary models and PNG removed
+26/26 cases passed, temporary models and PNG removed

@@ -1,4 +1,4 @@
-"""Generate disposable STL fixtures and exercise the real CLI from another cwd."""
+"""Generate disposable CAD fixtures and exercise the real CLI from another cwd."""
 from importlib.util import find_spec
 from pathlib import Path
 import struct
@@ -58,9 +58,30 @@ def run(folder, names, code, token, *options, cwd_relative=False):
                           cwd=folder, capture_output=True, text=True)
     print(proc.stdout, end="")
     print("exit=", proc.returncode, sep="")
-    if (proc.returncode != code or token not in proc.stdout
+    status = {0: "PASS", 1: "FAIL", 2: "REVIEW"}[code]
+    if (proc.returncode != code or f"RESULT {status} " not in proc.stdout or token not in proc.stdout
             or " checked=" not in proc.stdout or " unchecked=" not in proc.stdout):
         raise AssertionError((token, proc.stdout, proc.stderr))
+
+
+def step_cases(folder):
+    if find_spec("build123d") is None:
+        print("SKIP 3 STEP cases: build123d unavailable")
+        return 0
+    from build123d import Solid, export_step
+
+    base = Solid.make_box(4, 1, 2).fuse(Solid.make_box(1, 4, 2))
+    probe = Solid.make_box(1, 1, 1)
+    for name, solid in (("step-base", base),
+                        ("step-hit", probe.translate((0.5, 2, 0.5))),
+                        ("step-clear", probe.translate((1.25, 2, 0.5))),
+                        ("step-touch", probe.translate((1, 2, 0.5)))):
+        assert export_step(solid, str(folder / f"{name}.step")), name
+    # All probe boxes overlap the base AABB in all axes.
+    run(folder, ["step-base.step", "step-hit.step"], 1, "STEP interference volume_mm3=0.5")
+    run(folder, ["step-base.step", "step-clear.step"], 0, "STEP separated minimum_distance_mm=0.25")
+    run(folder, ["step-base.step", "step-touch.step"], 2, "STEP contact or near contact minimum_distance_mm=0")
+    return 3
 
 
 def main():
@@ -111,6 +132,7 @@ def main():
         seam[0][0] = (x + 5e-7, y, z)
         write(folder / "seam.stl", seam, binary=True)
         run(folder, ["seam.stl"], 0, "topology_weld_mm=1e-05")
+        passed = 23 + step_cases(folder)
         output = folder / "assembly_4view.png"
         print("CASE render_views.py base.stl clear.stl --out", output.name)
         proc = subprocess.run([sys.executable, "-B", str(RENDER), "base.stl", "clear.stl",
@@ -134,7 +156,7 @@ def main():
         write(outside / "part.stl", cube(0))
         run(outside, ["part.stl"], 0, "RESULT PASS", cwd_relative=True)
     assert not outside.exists()
-    print("23/23 cases passed, temporary models and PNG removed")
+    print(f"{passed}/{passed} cases passed, temporary models and PNG removed")
 
 
 if __name__ == "__main__":

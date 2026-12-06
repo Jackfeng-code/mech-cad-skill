@@ -1,4 +1,4 @@
-"""Static, per-part checks in mm. NumPy required. SciPy and CadQuery optional."""
+"""Static, per-part checks in mm. NumPy required. SciPy and STEP backends optional."""
 import argparse
 from itertools import combinations, product
 from pathlib import Path
@@ -150,6 +150,29 @@ def mesh_info(tri, fdm):
     return lo, hi, planes, summary, alert, (tri, vertices, normals)
 
 
+def load_step(path, fdm):
+    try:
+        import build123d as bd
+    except ImportError:
+        try:
+            import cadquery as cq
+        except ImportError:
+            raise RuntimeError("STEP needs optional build123d or cadquery, export STL in mm") from None
+        solids = cq.importers.importStep(str(path)).solids().vals()
+        if len(solids) != 1 or not solids[0].isValid() or solids[0].Volume() <= 0:
+            raise ValueError("expected one valid STEP solid per file")
+        box = solids[0].BoundingBox()
+        low, high = (box.xmin, box.ymin, box.zmin), (box.xmax, box.ymax, box.zmax)
+    else:
+        solids = bd.import_step(str(path)).solids()
+        if len(solids) != 1 or not solids[0].is_valid or solids[0].volume <= 0:
+            raise ValueError("expected one valid STEP solid per file")
+        box = solids[0].bounding_box()
+        low, high = tuple(box.min), tuple(box.max)
+    return (np.array(low), np.array(high), solids[0].wrapped,
+            "STEP valid" + (" overhang_unchecked" if fdm else ""), fdm, None)
+
+
 def load(path, fdm):
     if not path.is_file():
         raise ValueError("file missing")
@@ -157,18 +180,7 @@ def load(path, fdm):
         return mesh_info(read_stl(path), fdm)
     if path.suffix.lower() not in (".step", ".stp"):
         raise ValueError("expected STL or STEP")
-    # Optional STEP backend. Never infer bounds from raw STEP control points.
-    try:
-        import cadquery as cq
-    except ImportError:
-        raise RuntimeError("STEP needs optional CadQuery, export STL in mm")
-    solids = cq.importers.importStep(str(path)).solids().vals()
-    if len(solids) != 1 or not solids[0].isValid() or solids[0].Volume() <= 0:
-        raise ValueError("expected one valid STEP solid per file")
-    box = solids[0].BoundingBox()
-    return (np.array([box.xmin, box.ymin, box.zmin]),
-            np.array([box.xmax, box.ymax, box.zmax]), solids[0],
-            "STEP valid" + (" overhang_unchecked" if fdm else ""), fdm, None)
+    return load_step(path, fdm)
 
 
 def triangles_touch(a, b, normal_a, normal_b):
@@ -253,10 +265,42 @@ def mesh_pair(a, b):
 
 
 
+def step_pair(a, b):
+    # Both optional STEP importers wrap the same OCCT shape types.
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+
+    common = BRepAlgoAPI_Common(a, b)
+    if not common.IsDone():
+        return REVIEW, "STEP intersection solver inconclusive"
+    props = GProp_GProps()
+    shape = common.Shape()
+    if not shape.IsNull():
+        BRepGProp.VolumeProperties_s(shape, props)
+    volume = props.Mass()
+    if not np.isfinite(volume):
+        return REVIEW, "STEP common volume is nonfinite"
+    if volume > 1e-9:
+        return FAIL, f"STEP interference volume_mm3={volume:.6g}"
+    distance = BRepExtrema_DistShapeShape(a, b)
+    if not distance.IsDone():
+        return REVIEW, "STEP distance solver inconclusive"
+    gap = distance.Value()
+    if not np.isfinite(gap):
+        return REVIEW, "STEP minimum distance is nonfinite"
+    if gap > EPS:
+        return PASS, f"STEP separated minimum_distance_mm={gap:.6g}"
+    return REVIEW, f"STEP contact or near contact minimum_distance_mm={gap:.6g}"
+
+
 def pair(a, b):
     span = np.minimum(a[1], b[1]) - np.maximum(a[0], b[0])
     if span.min() < -EPS:
         return PASS, f"AABB separated gap_lower_bound_mm={np.linalg.norm(span.clip(max=0)):.6g}"
+    if a[5] is None and b[5] is None:
+        return step_pair(a[2], b[2])
     if span.min() <= EPS:
         return REVIEW, "AABB contact or near contact"
     pa, pb = a[2], b[2]
@@ -264,11 +308,6 @@ def pair(a, b):
         return mesh_pair(a, b)
     if (a[5] is None) != (b[5] is None):
         return REVIEW, "AABB overlap only, narrow phase unavailable"
-    if not isinstance(pa, tuple):
-        vol = pa.intersect(pb).Volume()
-        if vol > 1e-9:
-            return FAIL, f"STEP interference volume_mm3={vol:.6g}"
-        return REVIEW, "STEP no measurable common volume, check contact"
     try:
         from scipy.optimize import linprog
     except ImportError:
