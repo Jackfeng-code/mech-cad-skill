@@ -1,0 +1,6 @@
+interface:
+  display_name: "三维建模工程规范"
+  short_description: "按工艺与材料设计机械零件和装配体，复核国标配合及制造与装配风险"
+  default_prompt: "使用 $cad-modeling-standards 明确工艺和材料，按 GB/T 设计可制造的机械装配体并报告几何自检结果。"
+policy:
+  allow_implicit_invocation: true

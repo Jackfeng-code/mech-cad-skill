@@ -1,0 +1,134 @@
+CASE base.stl hit.stl
+scope=static units=mm geometry-only
+PASS 1:base.stl faces=12 edges=closed convex=yes
+PASS 2:hit.stl faces=12 edges=closed convex=yes
+FAIL 1:base.stl <> 2:hit.stl convex interference shared_ball_radius_mm=1
+RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=1
+CASE base.stl clear.stl
+scope=static units=mm geometry-only
+PASS 1:base.stl faces=12 edges=closed convex=yes
+PASS 2:clear.stl faces=12 edges=closed convex=yes
+PASS 1:base.stl <> 2:clear.stl AABB separated gap_lower_bound_mm=2
+RESULT PASS checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=0
+CASE base.stl touch.stl
+scope=static units=mm geometry-only
+PASS 1:base.stl faces=12 edges=closed convex=yes
+PASS 2:touch.stl faces=12 edges=closed convex=yes
+REVIEW 1:base.stl <> 2:touch.stl AABB contact or near contact
+RESULT REVIEW checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,pair_1_2_resolution,strength,tool_access,wall_extraction
+exit=2
+CASE tetra.stl opposite.stl
+scope=static units=mm geometry-only
+PASS 1:tetra.stl faces=4 edges=closed convex=yes
+PASS 2:opposite.stl faces=4 edges=closed convex=yes
+PASS 1:tetra.stl <> 2:opposite.stl convex separated despite AABB overlap
+RESULT PASS checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=0
+CASE open.stl
+scope=static units=mm geometry-only
+FAIL 1:open.stl open, nonmanifold or inconsistently oriented edges
+RESULT FAIL checked=geometry_for_1 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=1
+CASE two.stl hit.stl
+scope=static units=mm geometry-only
+FAIL 1:two.stl multiple disconnected shells=2
+PASS 2:hit.stl faces=12 edges=closed convex=yes
+RESULT FAIL checked=geometry_for_1,geometry_for_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,pairing_for_1,strength,tool_access,wall_extraction
+exit=1
+CASE base.stl --process FDM --material PETG --wall 1.2 --loaded --z-tension
+scope=static units=mm FDM PETG
+FAIL declared wall=1.2 minimum=1.6
+REVIEW declared Z tension, check layer strength
+PASS 1:base.stl faces=12 edges=closed convex=yes overhang_faces=0
+RESULT FAIL checked=declared_wall,declared_z_tension,geometry_for_1,overhang_for_1 unchecked=declared_corner,declared_fit,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=1
+CASE base.stl --process CNC --material 6061 --corner 0 2
+scope=static units=mm CNC 6061
+FAIL declared inner_R=0 tool_R=2
+PASS 1:base.stl faces=12 edges=closed convex=yes
+RESULT FAIL checked=declared_corner,geometry_for_1 unchecked=declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=1
+CASE base.stl --fit 10 10.1 0.2
+scope=static units=mm geometry-only
+FAIL declared diametral_Cmin=-0.1 required=0.2
+PASS 1:base.stl faces=12 edges=closed convex=yes
+RESULT FAIL checked=declared_fit,geometry_for_1 unchecked=declared_corner,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=1
+CASE opposite.stl --process FDM --material PLA
+scope=static units=mm FDM PLA
+PASS 1:opposite.stl faces=4 edges=closed convex=yes overhang_faces=0
+RESULT PASS checked=geometry_for_1,overhang_for_1 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=0
+CASE steep.stl --process FDM --material PLA
+scope=static units=mm FDM PLA
+REVIEW 1:steep.stl faces=4 edges=closed convex=yes overhang_faces=1
+RESULT REVIEW checked=geometry_for_1,overhang_for_1 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=2
+CASE l.stl --process FDM --material PLA
+scope=static units=mm FDM PLA
+PASS 1:l.stl faces=20 edges=closed convex=unverified overhang_faces=0
+RESULT PASS checked=geometry_for_1,overhang_for_1 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=0
+CASE l.stl l-hit.stl
+scope=static units=mm geometry-only
+PASS 1:l.stl faces=20 edges=closed convex=unverified
+PASS 2:l-hit.stl faces=20 edges=closed convex=unverified
+FAIL 1:l.stl <> 2:l-hit.stl STL interference, transverse triangle crossing
+RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=1
+CASE l.stl l-clear.stl
+scope=static units=mm geometry-only
+PASS 1:l.stl faces=20 edges=closed convex=unverified
+PASS 2:l-clear.stl faces=20 edges=closed convex=unverified
+PASS 1:l.stl <> 2:l-clear.stl STL separated, narrow phase clear
+RESULT PASS checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=0
+CASE l.stl l-inside.stl
+scope=static units=mm geometry-only
+PASS 1:l.stl faces=20 edges=closed convex=unverified
+PASS 2:l-inside.stl faces=20 edges=closed convex=unverified
+FAIL 1:l.stl <> 2:l-inside.stl STL interference, surface sample inside other solid
+RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=1
+CASE l.stl l-touch.stl
+scope=static units=mm geometry-only
+PASS 1:l.stl faces=20 edges=closed convex=unverified
+PASS 2:l-touch.stl faces=20 edges=closed convex=unverified
+REVIEW 1:l.stl <> 2:l-touch.stl AABB contact or near contact
+RESULT REVIEW checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,pair_1_2_resolution,strength,tool_access,wall_extraction
+exit=2
+CASE l.stl l.stl
+scope=static units=mm geometry-only
+PASS 1:l.stl faces=20 edges=closed convex=unverified
+PASS 2:l.stl faces=20 edges=closed convex=unverified
+FAIL 1:l.stl <> 2:l.stl STL interference, common interior sample
+RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=1
+CASE l.stl l-clear.stl --process FDM --material PLA
+NOTE FDM overhang uses each STL local min_Z as its own bed plane
+scope=static units=mm FDM PLA
+PASS 1:l.stl faces=20 edges=closed convex=unverified overhang_faces=0
+PASS 2:l-clear.stl faces=20 edges=closed convex=unverified overhang_faces=0
+PASS 1:l.stl <> 2:l-clear.stl STL separated, narrow phase clear
+RESULT PASS checked=geometry_for_1,geometry_for_2,overhang_for_1,overhang_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=0
+CASE base.stl --process CNC --material 6061 --corner 2 2
+scope=static units=mm CNC 6061
+REVIEW declared inner_R=2 tool_R=2
+PASS 1:base.stl faces=12 edges=closed convex=yes
+RESULT REVIEW checked=declared_corner,geometry_for_1 unchecked=declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=2
+CASE base.stl --process CNC --material 6061 --corner 2.2 2
+scope=static units=mm CNC 6061
+PASS declared inner_R=2.2 tool_R=2
+PASS 1:base.stl faces=12 edges=closed convex=yes
+RESULT PASS checked=declared_corner,geometry_for_1 unchecked=declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=0
+CASE part.stl
+scope=static units=mm geometry-only
+PASS 1:part.stl faces=12 edges=closed convex=yes
+RESULT PASS checked=geometry_for_1 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=0
+21/21 cases passed, temporary models removed

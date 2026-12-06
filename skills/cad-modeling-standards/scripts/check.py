@@ -1,0 +1,349 @@
+"""Static, per-part checks in mm. NumPy required. SciPy and CadQuery optional."""
+import argparse
+from itertools import combinations
+from pathlib import Path
+import struct
+import sys
+
+try:
+    import numpy as np
+except ImportError:
+    print("REVIEW: NumPy required (no packages installed automatically)")
+    sys.exit(2)
+
+ROOT = Path(__file__).resolve().parents[1]
+EPS = 1e-6  # Numerical guard in mm, never a clearance allowance.
+MAX_TRIANGLE_PAIRS = 2_000_000
+PASS, FAIL, REVIEW = "PASS", "FAIL", "REVIEW"
+
+
+def read_stl(path):
+    data = path.read_bytes()
+    if len(data) >= 84:
+        count = struct.unpack_from("<I", data, 80)[0]
+        if len(data) == 84 + 50 * count:
+            dtype = np.dtype([("n", "<3f4"), ("v", "<f4", (3, 3)), ("a", "<u2")])
+            return np.frombuffer(data, dtype, count, 84)["v"].astype(float)
+    lines = iter(line.strip().split() for line in data.decode("ascii").lower().splitlines()
+                 if line.strip())
+    faces = []
+    if next(lines, [""])[0] != "solid":
+        raise ValueError("bad STL header")
+    for line in lines:
+        if line[0] == "endsolid":
+            if next(lines, None) is not None:
+                raise ValueError("export one solid per STL")
+            return np.asarray(faces, dtype=float)
+        if line[:2] != ["facet", "normal"] or next(lines, []) != ["outer", "loop"]:
+            raise ValueError("bad STL facet")
+        face = []
+        for _ in range(3):
+            row = next(lines, [])
+            if len(row) != 4 or row[0] != "vertex":
+                raise ValueError("bad STL vertex")
+            face.append(list(map(float, row[1:])))
+        if next(lines, []) != ["endloop"] or next(lines, []) != ["endfacet"]:
+            raise ValueError("truncated STL facet")
+        faces.append(face)
+    raise ValueError("missing endsolid")
+
+
+def shell_count(edges, face_count):
+    # Closed, paired edges give the dual graph of the surface triangles.
+    order = np.lexsort(edges.T[::-1]).reshape(-1, 2)
+    neighbors = np.empty(len(edges), dtype=np.intp)
+    neighbors[order[:, 0]] = order[:, 1] % face_count
+    neighbors[order[:, 1]] = order[:, 0] % face_count
+    neighbors = neighbors.reshape(3, face_count).T
+    seen = np.zeros(face_count, dtype=bool)
+    count = 0
+    for first in range(face_count):
+        if seen[first]:
+            continue
+        count += 1
+        seen[first] = True
+        stack = [first]
+        while stack:
+            for other in neighbors[stack.pop()]:
+                if not seen[other]:
+                    seen[other] = True
+                    stack.append(other)
+    return count
+
+
+def mesh_info(tri, fdm):
+    if not tri.size or not np.isfinite(tri).all():
+        raise ValueError("empty or nonfinite mesh")
+    vertices, ids = np.unique(tri.reshape(-1, 3), axis=0, return_inverse=True)
+    ids = ids.reshape(-1, 3)
+    lo, hi = vertices.min(0), vertices.max(0)
+    normals = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    lengths = np.linalg.norm(normals, axis=1)
+    if np.any(lengths <= 1e-12):
+        raise ValueError("degenerate face")
+    edges = np.vstack([ids[:, [0, 1]], ids[:, [1, 2]], ids[:, [2, 0]]])
+    _, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
+    if np.any(counts != 2) or len(np.unique(edges, axis=0)) != len(edges):
+        raise ValueError("open, nonmanifold or inconsistently oriented edges")
+    shells = shell_count(np.sort(edges, axis=1), len(tri))
+    if shells != 1:
+        raise ValueError(f"multiple disconnected shells={shells}")
+    volume = np.einsum("ij,ij->", tri[:, 0] - lo, normals) / 6
+    if volume <= 0:
+        raise ValueError("nonpositive signed volume, check winding")
+    normals /= lengths[:, None]
+    # Each outward triangle plane must support the entire part. Limit quadratic work.
+    offsets = np.einsum("ij,ij->i", normals, tri[:, 0] - lo)
+    convex = len(vertices) * len(tri) <= 4_000_000
+    if convex:
+        convex = bool(np.all(normals @ (vertices - lo).T <= offsets[:, None] + 1e-9))
+    planes = (normals, offsets) if convex else None
+    summary = f"faces={len(tri)} edges=closed convex={'yes' if convex else 'unverified'}"
+    alert = False
+    if fdm:
+        off_bed = tri[:, :, 2].max(1) > lo[2] + EPS
+        steep = int(np.sum(off_bed & (normals[:, 2] < -np.sqrt(0.5) - 1e-9)))
+        summary += f" overhang_faces={steep}"
+        alert |= steep > 0
+    return lo, hi, planes, summary, alert, (tri, vertices, normals)
+
+
+def load(path, fdm):
+    if not path.is_file():
+        raise ValueError("file missing")
+    if path.suffix.lower() == ".stl":
+        return mesh_info(read_stl(path), fdm)
+    if path.suffix.lower() not in (".step", ".stp"):
+        raise ValueError("expected STL or STEP")
+    # Optional STEP backend. Never infer bounds from raw STEP control points.
+    try:
+        import cadquery as cq
+    except ImportError:
+        raise RuntimeError("STEP needs optional CadQuery, export STL in mm")
+    solids = cq.importers.importStep(str(path)).solids().vals()
+    if len(solids) != 1 or not solids[0].isValid() or solids[0].Volume() <= 0:
+        raise ValueError("expected one valid STEP solid per file")
+    box = solids[0].BoundingBox()
+    return (np.array([box.xmin, box.ymin, box.zmin]),
+            np.array([box.xmax, box.ymax, box.zmax]), solids[0],
+            "STEP valid" + (" overhang_unchecked" if fdm else ""), fdm, None)
+
+
+def triangles_touch(a, b, normal_a, normal_b):
+    # SAT includes in-plane axes for coplanar triangles.
+    ea, eb = np.roll(a, -1, axis=0) - a, np.roll(b, -1, axis=0) - b
+    axes = np.vstack((normal_a, normal_b, np.cross(ea[:, None], eb).reshape(-1, 3),
+                      np.cross(normal_a, ea), np.cross(normal_b, eb)))
+    lengths = np.linalg.norm(axes, axis=1)
+    axes = axes[lengths > 1e-12] / lengths[lengths > 1e-12, None]
+    pa, pb = (a - a[0]) @ axes.T, (b - a[0]) @ axes.T
+    separated = (pa.max(0) < pb.min(0) - EPS) | (pb.max(0) < pa.min(0) - EPS)
+    if separated.any():
+        return False, False
+    for start, target, normal in ((a, b, normal_b), (b, a, normal_a)):
+        distances = (start - target[0]) @ normal
+        for i, j in ((0, 1), (1, 2), (2, 0)):
+            di, dj = distances[i], distances[j]
+            if min(di, dj) >= -EPS or max(di, dj) <= EPS:
+                continue
+            point = start[i] + (start[j] - start[i]) * (di / (di - dj))
+            edges = np.roll(target, -1, axis=0) - target
+            side = np.cross(edges, point - target) @ normal
+            if np.all(side > EPS * np.linalg.norm(edges, axis=1)):
+                return True, True
+    return True, False
+
+
+def inside_mesh(point, faces, normals, low, high):
+    # Exclude boundary points before using the closed surface's solid angle.
+    candidates = np.all((point >= low - EPS) & (point <= high + EPS), axis=1)
+    local, n = faces[candidates], normals[candidates]
+    close = np.abs(np.einsum("ij,ij->i", point - local[:, 0], n)) <= EPS
+    local, n = local[close], n[close]
+    edges = np.roll(local, -1, axis=1) - local
+    side = np.einsum("ijk,ik->ij", np.cross(edges, point - local), n)
+    if np.any(np.all(side >= -EPS * np.linalg.norm(edges, axis=2), axis=1)):
+        return False
+    a, b, c = (faces - point).transpose(1, 0, 2)
+    la, lb, lc = np.linalg.norm(faces - point, axis=2).T
+    numerator = np.einsum("ij,ij->i", a, np.cross(b, c))
+    denominator = (la * lb * lc + np.einsum("ij,ij->i", a, b) * lc
+                   + np.einsum("ij,ij->i", b, c) * la
+                   + np.einsum("ij,ij->i", c, a) * lb)
+    return abs(np.arctan2(numerator, denominator).sum()) > np.pi
+
+
+def mesh_pair(a, b):
+    ta, va, na = a[5]
+    tb, vb, nb = b[5]
+    if (len(ta) + len(tb)) ** 2 > 4 * MAX_TRIANGLE_PAIRS:
+        return REVIEW, "STL narrow phase skipped, triangle pair limit exceeded"
+    loa, hia = ta.min(1), ta.max(1)
+    lob, hib = tb.min(1), tb.max(1)
+    contact = False
+    for i, face in enumerate(ta):
+        candidates = np.flatnonzero(np.all((hia[i] >= lob - EPS) & (hib >= loa[i] - EPS), axis=1))
+        for j in candidates:
+            touching, crossing = triangles_touch(face, tb[j], na[i], nb[j])
+            if crossing:
+                return FAIL, "STL interference, transverse triangle crossing"
+            contact |= touching
+    for points, target, normals, low, high in (
+        (np.vstack((va, ta.mean(1))), tb, nb, lob, hib),
+        (np.vstack((vb, tb.mean(1))), ta, na, loa, hia),
+    ):
+        lo, hi = low.min(0), high.max(0)
+        for point in points[np.all((points > lo + EPS) & (points < hi - EPS), axis=1)]:
+            if inside_mesh(point, target, normals, low, high):
+                return FAIL, "STL interference, surface sample inside other solid"
+    if contact:
+        # Coincident outward facets facing the same way bound a shared interior.
+        # A witness must be strictly inside both solids, including its source.
+        for source, normals, low, high, target, other, other_low, other_high in (
+            (ta, na, loa, hia, tb, nb, lob, hib), (tb, nb, lob, hib, ta, na, loa, hia),
+        ):
+            for point in source.mean(1) - 8 * EPS * normals:
+                if (inside_mesh(point, target, other, other_low, other_high)
+                        and inside_mesh(point, source, normals, low, high)):
+                    return FAIL, "STL interference, common interior sample"
+        return REVIEW, "STL contact or ambiguous boundary intersection"
+    return PASS, "STL separated, narrow phase clear"
+
+
+
+def pair(a, b):
+    span = np.minimum(a[1], b[1]) - np.maximum(a[0], b[0])
+    if span.min() < -EPS:
+        return PASS, f"AABB separated gap_lower_bound_mm={np.linalg.norm(span.clip(max=0)):.6g}"
+    if span.min() <= EPS:
+        return REVIEW, "AABB contact or near contact"
+    pa, pb = a[2], b[2]
+    if a[5] is not None and b[5] is not None and (pa is None or pb is None):
+        return mesh_pair(a, b)
+    if (a[5] is None) != (b[5] is None):
+        return REVIEW, "AABB overlap only, narrow phase unavailable"
+    if not isinstance(pa, tuple):
+        vol = pa.intersect(pb).Volume()
+        if vol > 1e-9:
+            return FAIL, f"STEP interference volume_mm3={vol:.6g}"
+        return REVIEW, "STEP no measurable common volume, check contact"
+    try:
+        from scipy.optimize import linprog
+    except ImportError:
+        return mesh_pair(a, b)
+    # Largest ball shared by two convex polyhedra. Signed radius < 0 means separated.
+    normals = np.vstack((pa[0], pb[0]))
+    rhs = np.r_[pa[1], pb[1] + pb[0] @ (b[0] - a[0])]
+    result = linprog([0, 0, 0, -1], A_ub=np.c_[normals, np.ones(len(rhs))],
+                     b_ub=rhs, bounds=(None, None), method="highs")
+    if not result.success:
+        return REVIEW, "convex solver inconclusive"
+    radius = result.x[3]
+    if radius > EPS:
+        return FAIL, f"convex interference shared_ball_radius_mm={radius:.6g}"
+    if radius < -EPS:
+        return PASS, "convex separated despite AABB overlap"
+    return REVIEW, "convex contact or near contact"
+
+
+def positive(value):
+    number = float(value)
+    if not np.isfinite(number) or number <= 0:
+        raise argparse.ArgumentTypeError("expected finite positive mm")
+    return number
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("files", nargs="+", type=Path, help="relative to cwd first, then skill root, or absolute")
+    parser.add_argument("--process", choices=["FDM", "CNC"])
+    parser.add_argument("--material")
+    parser.add_argument("--wall", type=positive, help="declared minimum wall in mm")
+    parser.add_argument("--width", type=positive, help="extrusion line width in mm")
+    parser.add_argument("--loaded", action="store_true")
+    parser.add_argument("--z-tension", action="store_true")
+    parser.add_argument("--corner", type=float, nargs=2, metavar=("INNER_R", "TOOL_R"))
+    parser.add_argument("--fit", type=positive, nargs=3, metavar=("HOLE_MIN", "SHAFT_MAX", "C_REQUIRED"))
+    args = parser.parse_args()
+    if bool(args.process) != bool(args.material and args.material.strip()):
+        parser.error("specify process and material together")
+    fdm = args.process == "FDM"
+    if (args.wall or args.width or args.loaded or args.z_tension) and not fdm:
+        parser.error("wall and layer options require FDM")
+    if args.loaded and not args.wall:
+        parser.error("--loaded requires --wall")
+    if args.corner and (args.process != "CNC" or not np.isfinite(args.corner).all()
+                        or args.corner[0] < 0 or args.corner[1] <= 0):
+        parser.error("use CNC with nonnegative inner R and positive tool R")
+    states = []
+    checked = set()
+    unchecked = {"motion", "tool_access", "strength", "mesh_self_intersection", "wall_extraction"}
+    for name, available in (("declared_wall", args.wall), ("declared_fit", args.fit),
+                            ("declared_corner", args.corner)):
+        (checked if available else unchecked).add(name)
+    if args.z_tension:
+        checked.add("declared_z_tension")
+    if fdm and len(args.files) > 1:
+        print("NOTE FDM overhang uses each STL local min_Z as its own bed plane")
+
+    def report(state, msg):
+        states.append(state)
+        print(state, msg)
+
+    print("scope=static units=mm", args.process or "geometry-only", *([args.material] if args.material else []))
+    if args.wall:
+        limit = (4 if args.loaded else 3) * (args.width or 0.4)
+        report(FAIL if args.wall + 1e-10 < limit else PASS,
+               f"declared wall={args.wall:g} minimum={limit:g}")
+    if args.z_tension:
+        report(REVIEW, "declared Z tension, check layer strength")
+    if args.corner:
+        r, tool = args.corner
+        state = FAIL if r < tool else REVIEW if r < 1.1 * tool else PASS
+        report(state, f"declared inner_R={r:g} tool_R={tool:g}")
+    if args.fit:
+        hole, shaft, required = args.fit
+        report(FAIL if hole - shaft + 1e-10 < required else PASS,
+               f"declared diametral_Cmin={hole-shaft:.6g} required={required:g}")
+    parts = []
+    for i, path in enumerate(args.files, 1):
+        label = f"{i}:{path.name}"
+        try:
+            if not path.is_absolute():
+                local = Path.cwd() / path
+                path = local if local.exists() else ROOT / path
+            part = load(path, fdm)
+        except (ValueError, OSError) as exc:
+            checked.add(f"geometry_for_{i}")
+            if len(args.files) > 1:
+                unchecked.add(f"pairing_for_{i}")
+            report(FAIL, f"{label} {exc}")
+        except Exception as exc:  # Optional CAD kernel or unavailable backend.
+            unchecked.add(f"geometry_for_{i}")
+            if len(args.files) > 1:
+                unchecked.add(f"pairing_for_{i}")
+            report(REVIEW, f"{label} {exc}")
+        else:
+            report(REVIEW if part[4] else PASS, f"{label} {part[3]}")
+            checked.add(f"geometry_for_{i}")
+            if fdm:
+                (checked if part[5] is not None else unchecked).add(f"overhang_for_{i}")
+            parts.append((label, part))
+    for (x, a), (y, b) in combinations(parts, 2):
+        try:
+            state, reason = pair(a, b)
+        except Exception as exc:
+            state, reason = REVIEW, f"solver error {exc}"
+        pair_id = f"pair_{x.split(':')[0]}_{y.split(':')[0]}"
+        checked.add(pair_id)
+        if state == REVIEW:
+            unchecked.add(f"{pair_id}_resolution")
+        report(state, f"{x} <> {y} {reason}")
+    status = FAIL if FAIL in states else REVIEW if REVIEW in states else PASS
+    print("RESULT", status, "checked=" + ",".join(sorted(checked or {"none"})),
+          "unchecked=" + ",".join(sorted(unchecked)))
+    return {PASS: 0, FAIL: 1, REVIEW: 2}[status]
+
+
+if __name__ == "__main__":
+    sys.exit(main())

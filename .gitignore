@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+Thumbs.db
+
+# Temporary test fixtures and local review bundles
+/skills/cad-modeling-standards/tests/tmp*/
+/skills/cad-modeling-standards/tests/**/*.[sS][tT][lL]
+/skills/cad-modeling-standards/tests/**/*.[sS][tT][pP]
+/skills/cad-modeling-standards/tests/**/*.[sS][tT][eE][pP]
+/review/

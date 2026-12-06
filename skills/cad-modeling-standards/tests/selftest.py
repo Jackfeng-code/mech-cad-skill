@@ -1,0 +1,117 @@
+"""Generate disposable STL fixtures and exercise the real CLI from another cwd."""
+from pathlib import Path
+import struct
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+HERE = Path(__file__).resolve().parent
+CHECK = HERE.parent / "scripts" / "check.py"
+
+
+def cube(x, side=10):
+    pts = [(x + i * side, j * side, k * side)
+           for k in (0, 1) for i, j in ((0, 0), (1, 0), (1, 1), (0, 1))]
+    quads = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4),
+             (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+    return [[pts[i] for i in face] for a, b, c, d in quads
+            for face in ((a, b, c), (a, c, d))]
+
+
+def l_prism(dx=0, dy=0, dz=0, scale=1):
+    outline = [(0, 0), (4, 0), (4, 1), (1, 1), (1, 4), (0, 4)]
+    vertices = [(dx + x * scale, dy + y * scale, dz + z * scale)
+                for z in (0, 2) for x, y in outline]
+    planar = [(0, 1, 3), (1, 2, 3), (0, 3, 5), (3, 4, 5)]
+    faces = [tuple(reversed(face)) for face in planar]
+    faces += [tuple(i + 6 for i in face) for face in planar]
+    for i in range(6):
+        j = (i + 1) % 6
+        faces.extend(((i, j, j + 6), (i, j + 6, i + 6)))
+    return [[vertices[i] for i in face] for face in faces]
+
+
+
+def write(path, faces, binary=False):
+    if binary:
+        with path.open("wb") as f:
+            f.write(struct.pack("<80sI", b"solid binary", len(faces)))
+            for a, b, c in faces:
+                f.write(struct.pack("<12fH", 0, 0, 0, *a, *b, *c, 0))
+    else:
+        with path.open("w", encoding="ascii") as f:
+            f.write("solid part\n")
+            for face in faces:
+                f.write("facet normal 0 0 0\nouter loop\n")
+                for p in face:
+                    f.write("vertex %g %g %g\n" % p)
+                f.write("endloop\nendfacet\n")
+            f.write("endsolid part\n")
+
+
+def run(folder, names, code, token, *options, cwd_relative=False):
+    print("CASE", *names, *options)
+    files = names if cwd_relative else [str((folder / n).relative_to(HERE.parent)) for n in names]
+    proc = subprocess.run([sys.executable, "-B", str(CHECK), *files, *options],
+                          cwd=folder, capture_output=True, text=True)
+    print(proc.stdout, end="")
+    print("exit=", proc.returncode, sep="")
+    if (proc.returncode != code or token not in proc.stdout
+            or " checked=" not in proc.stdout or " unchecked=" not in proc.stdout):
+        raise AssertionError((token, proc.stdout, proc.stderr))
+
+
+def main():
+    with TemporaryDirectory(dir=HERE) as temp:
+        folder = Path(temp)
+        for name, x in (("base", 0), ("hit", 8), ("clear", 12), ("touch", 10)):
+            write(folder / (name + ".stl"), cube(x), binary=name != "base")
+        write(folder / "open.stl", cube(0)[:-1])
+        p = [(0, 0, 0), (10, 0, 0), (0, 10, 0), (0, 0, 10)]
+        faces = [[p[i] for i in f] for f in [(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)]]
+        write(folder / "tetra.stl", faces)
+        write(folder / "opposite.stl", [[tuple(10 - x for x in v) for v in reversed(f)] for f in faces])
+        write(folder / "two.stl", cube(0) + cube(12))
+        run(folder, ["base.stl", "hit.stl"], 1, "interference shared_ball_radius_mm=1")
+        run(folder, ["base.stl", "clear.stl"], 0, "gap_lower_bound_mm=2")
+        run(folder, ["base.stl", "touch.stl"], 2, "near contact")
+        run(folder, ["tetra.stl", "opposite.stl"], 0, "convex separated")
+        run(folder, ["open.stl"], 1, "open, nonmanifold")
+        run(folder, ["two.stl", "hit.stl"], 1, "multiple disconnected shells=2")
+        run(folder, ["base.stl"], 1, "FAIL declared wall", "--process", "FDM", "--material",
+            "PETG", "--wall", "1.2", "--loaded", "--z-tension")
+        run(folder, ["base.stl"], 1, "FAIL declared inner_R", "--process", "CNC",
+            "--material", "6061", "--corner", "0", "2")
+        run(folder, ["base.stl"], 1, "FAIL declared diametral_Cmin", "--fit", "10", "10.1", "0.2")
+        run(folder, ["opposite.stl"], 0, "overhang_faces=0", "--process", "FDM", "--material", "PLA")
+        shallow = [[(10-x, 10-y, (10-z)/4) for x, y, z in reversed(f)] for f in faces]
+        write(folder / "steep.stl", shallow)
+        run(folder, ["steep.stl"], 2, "overhang_faces=1", "--process", "FDM", "--material", "PLA")
+        write(folder / "l.stl", l_prism())
+        write(folder / "l-hit.stl", l_prism(0.53, 0.37, 0.43), binary=True)
+        write(folder / "l-clear.stl", l_prism(1.4, 1.4, scale=0.4))
+        write(folder / "l-inside.stl", l_prism(0.2, 0.2, 0.3, 0.15))
+        write(folder / "l-touch.stl", l_prism(0, 0, 2))
+        run(folder, ["l.stl"], 0, "overhang_faces=0", "--process", "FDM", "--material", "PLA")
+        run(folder, ["l.stl", "l-hit.stl"], 1, "transverse triangle crossing")
+        run(folder, ["l.stl", "l-clear.stl"], 0, "narrow phase clear")
+        run(folder, ["l.stl", "l-inside.stl"], 1, "surface sample inside other solid")
+        run(folder, ["l.stl", "l-touch.stl"], 2, "near contact")
+        run(folder, ["l.stl", "l.stl"], 1, "common interior sample")
+        run(folder, ["l.stl", "l-clear.stl"], 0, "local min_Z", "--process", "FDM", "--material", "PLA")
+        run(folder, ["base.stl"], 2, "REVIEW declared inner_R", "--process", "CNC",
+            "--material", "6061", "--corner", "2", "2")
+        run(folder, ["base.stl"], 0, "PASS declared inner_R", "--process", "CNC",
+            "--material", "6061", "--corner", "2.2", "2")
+    assert not folder.exists()
+    with TemporaryDirectory() as outside:
+        outside = Path(outside)
+        assert HERE.parent not in outside.resolve().parents
+        write(outside / "part.stl", cube(0))
+        run(outside, ["part.stl"], 0, "RESULT PASS", cwd_relative=True)
+    assert not outside.exists()
+    print("21/21 cases passed, temporary models removed")
+
+
+if __name__ == "__main__":
+    main()
