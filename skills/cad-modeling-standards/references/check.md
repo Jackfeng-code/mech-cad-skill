@@ -14,7 +14,7 @@ python scripts/detect_env.py --no-cache
 
 推荐方案依据包可见性、命令路径或注册表记录，调用时仍需验证工具可用。用户显式指定的引擎优先，探测不到先刷新复核。Python 建模及校验与 FreeCAD 或外部 CAD 分别独立启动，只以公共坐标、单位 mm 的 STEP/STL 文件交接。禁止把 FreeCAD 内置 Python 加入系统 `PYTHONPATH`。
 
-Windows 通过 PATH、卸载注册表和本地盘符常见安装目录浅层查找 FreeCADCmd 与 OpenSCAD。当前解释器缺少 CAD 包时，脚本收集 Conda 环境记录、已激活的环境、Windows Python Launcher 和常见虚拟环境目录，最多试探 12 个现有解释器，每次上限 3 秒。缓存结构升级后自动重扫。
+Windows 通过 PATH、卸载注册表和本地盘符前两层目录查找 FreeCADCmd、OpenSCAD 及带 `pyvenv.cfg` 的虚拟环境。浅层扫描跳过系统目录、顶层隐藏目录和目录联接，自动查找共用 2 秒预算。当前解释器缺少 CAD 包时，浅层发现的虚拟环境与 Conda 环境记录、已激活的环境和 Windows Python Launcher 合并去重，最多试探 12 个现有解释器，每次上限 3 秒。
 
 `cad_executable` 和 `cad_packages` 描述选中的 Python CAD 环境。调用时将探测返回的路径作为独立进程的可执行文件，例如 PowerShell 中运行 `& $probe.python_env.cad_executable scripts/check.py seat.step`，其中 `$probe` 是解析后的探测 JSON，`cad_executable` 须非空。STEP 推荐要求该环境同时能看到 NumPy。
 

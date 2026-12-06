@@ -171,7 +171,7 @@ CASE detect_env.py register Python and tools
 PASS cache_hit=false
 CASE detect_env.py stale registrations rescan
 PASS cache_hit=false
-CASE detect_env simulated cross-drive portable installs
+CASE detect_env two-level automatic portable tools and venv discovery
 PASS
 CASE detect_env uninstall InstallLocation and DisplayIcon
 PASS

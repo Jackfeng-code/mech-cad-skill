@@ -7,10 +7,12 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
-from itertools import islice
+from itertools import chain, islice
 from tempfile import NamedTemporaryFile
+from time import monotonic
 
 
 SCHEMA_VERSION = 3
@@ -19,6 +21,9 @@ SEARCH_ENV = "CAD_STANDARDS_SEARCH_DIRS"
 PACKAGES = ("numpy", "scipy", "matplotlib", "build123d", "cadquery")
 CAD_BACKENDS = ("build123d", "cadquery")
 MAX_PYTHON_PROBES = 12
+DISCOVERY_SECONDS = 2.0
+DRIVE_SKIP = frozenset(("windows", "users", "programdata", "$recycle.bin",
+                        "system volume information", "recovery", "perflogs", "msocache"))
 TOOLS = ("freecadcmd", "openscad", "solidworks")
 SKILL = Path(__file__).resolve().parents[1]
 CHECKOUT = SKILL.parent.parent if SKILL.parent.name == "skills" else SKILL
@@ -168,14 +173,18 @@ def windows_drives():
     return tuple(Path(root) for root in roots if kernel.GetDriveTypeW(root) in (2, 3, 6))
 
 
-def uninstall_records(registry):
+def uninstall_records(registry, deadline):
     for hive in (registry.HKEY_LOCAL_MACHINE, registry.HKEY_CURRENT_USER):
         for prefix in ("SOFTWARE", r"SOFTWARE\WOW6432Node"):
+            if monotonic() >= deadline:
+                return
             key = prefix + r"\Microsoft\Windows\CurrentVersion\Uninstall"
             try:
                 access = registry.KEY_READ | registry.KEY_WOW64_64KEY
                 with registry.OpenKey(hive, key, 0, access) as parent:
                     for index in range(registry.QueryInfoKey(parent)[0]):
+                        if monotonic() >= deadline:
+                            return
                         try:
                             name = registry.EnumKey(parent, index)
                             with registry.OpenKey(parent, name, 0, registry.KEY_READ) as entry:
@@ -198,34 +207,58 @@ def installed_directories(tool, records):
     for row in records:
         if tool.casefold() not in row.get("DisplayName", "").casefold():
             continue
-        location = row.get("InstallLocation", "").strip().strip('"')
-        icon = re.sub(r",\s*-?\d+\s*$", "", row.get("DisplayIcon", "")).strip().strip('"')
-        if location:
-            path = Path(os.path.expandvars(location))
+        icon = re.sub(r",\s*-?\d+\s*$", "", row.get("DisplayIcon", ""))
+        for text, is_icon in ((row.get("InstallLocation", ""), False), (icon, True)):
+            path = Path(os.path.expandvars(text.strip().strip('"')))
             if path.is_absolute():
-                yield path
-        if icon:
-            path = Path(os.path.expandvars(icon))
-            if path.is_absolute():
-                yield path.parent
+                yield path.parent if is_icon else path
 
 
-def windows_install_candidates(tool, drives, records):
-    product = {"freecadcmd": "FreeCAD", "openscad": "OpenSCAD"}[tool]
-    bases = [Path(os.environ[key]) for key in ("ProgramW6432", "ProgramFiles",
-                                               "ProgramFiles(x86)") if os.environ.get(key)]
-    if os.environ.get("LOCALAPPDATA"):
-        bases.append(Path(os.environ["LOCALAPPDATA"]) / "Programs")
-    for drive in drives:
-        bases.extend(drive / name for name in ("", "Program Files", "Program Files (x86)",
-                                                "Software", "Apps", "Tools", "CAD"))
+def child_dirs(parent, deadline):
+    try:
+        with os.scandir(parent) as children:
+            for entry in children:
+                if monotonic() >= deadline:
+                    return
+                try:
+                    if not entry.is_dir(follow_symlinks=False):
+                        continue
+                    if os.name == "nt" and (entry.stat(follow_symlinks=False).st_file_attributes
+                                           & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                        continue
+                    yield Path(entry.path)
+                except OSError:
+                    continue
+    except OSError:
+        pass
 
-    registered = list(installed_directories(product, records))
-    for folder in registered:
-        yield from tool_files(tool, folder)
-    for base in dict.fromkeys(bases):
-        for folder in sorted(base.glob(product + "*"), reverse=True):
-            yield from tool_files(tool, folder)
+
+def drive_candidates(drives, deadline):
+    """Inspect at most two directory levels, sharing one deadline across drives."""
+    tools, pythons = {}, []
+    parents = drives
+    interpreter = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+    for depth in range(2):
+        next_level = []
+        for parent in parents:
+            if monotonic() >= deadline:
+                return tools, pythons
+            for folder in child_dirs(parent, deadline):
+                name = folder.name.casefold()
+                if depth == 0 and (name.startswith(".") or name in DRIVE_SKIP):
+                    continue
+                if depth == 0:
+                    next_level.append(folder)
+                for product, tool in (("freecad", "freecadcmd"), ("openscad", "openscad")):
+                    if tool not in tools and name.startswith(product):
+                        path = next((p for p in tool_files(tool, folder) if file_exists(p)), None)
+                        if path is not None:
+                            tools[tool] = path
+                if (not freecad_directory(folder) and file_exists(folder / "pyvenv.cfg")
+                        and file_exists(folder / interpreter)):
+                    pythons.append(folder / interpreter)
+        parents = next_level
+    return tools, pythons
 
 
 def tool_files(tool, folder):
@@ -238,9 +271,11 @@ def tool_files(tool, folder):
             yield directory / "openscad.exe"
 
 
-def install_candidates(tool, drives, records):
+def install_candidates(tool, records):
     if os.name == "nt":
-        yield from windows_install_candidates(tool, drives, records)
+        product = {"freecadcmd": "FreeCAD", "openscad": "OpenSCAD"}[tool]
+        for folder in installed_directories(product, records):
+            yield from tool_files(tool, folder)
         return
     if sys.platform == "darwin":
         for directory in (Path("/Applications"), Path.home() / "Applications"):
@@ -277,17 +312,14 @@ def portable_tool_candidates(tool, roots):
                     yield folder / "Contents/MacOS/OpenSCAD"
 
 
-def find_tool(tool, drives, records, roots=()):
-    for candidate in portable_tool_candidates(tool, roots):
-        if file_exists(candidate) and (os.name == "nt" or os.access(candidate, os.X_OK)):
-            return candidate.absolute()
+def find_tool(tool, records, roots, deadline):
     names = ("freecadcmd", "FreeCADCmd", "freecad-cmd") if tool == "freecadcmd" else (
         ("openscad.com", "openscad.exe", "openscad") if os.name == "nt" else ("openscad",))
-    for name in names:
-        found = shutil.which(name)
-        if found and file_exists(Path(found)):
-            return Path(found).absolute()
-    for candidate in install_candidates(tool, drives, records):
+    on_path = (Path(found) for name in names if (found := shutil.which(name)))
+    for candidate in chain(portable_tool_candidates(tool, roots), on_path,
+                           install_candidates(tool, records)):
+        if monotonic() >= deadline:
+            return None
         if file_exists(candidate) and (os.name == "nt" or os.access(candidate, os.X_OK)):
             return candidate.absolute()
     return None
@@ -306,8 +338,10 @@ def command_output(command, timeout):
     return result if result.returncode == 0 else None
 
 
-def tool_version(path):
-    result = command_output([str(path), "--version"], timeout=5)
+def tool_version(path, timeout):
+    if timeout <= 0:
+        return None
+    result = command_output([str(path), "--version"], timeout=timeout)
     if result is None:
         return None
     match = re.search(r"\b\d+(?:\.\d+){1,3}\b", result.stdout + "\n" + result.stderr)
@@ -348,17 +382,18 @@ def project_pythons(anchor):
             yield from environment_python(base / name)
 
 
-def freecad_python(path):
-    def in_freecad(location):
-        return any(part.casefold().startswith("freecad") for part in location.parts)
+def freecad_directory(path):
+    return any("freecad" in part.casefold() for part in path.parts)
 
+
+def freecad_python(path):
     try:
-        return in_freecad(path) or in_freecad(path.resolve())
+        return freecad_directory(path) or freecad_directory(path.resolve())
     except (OSError, RuntimeError):
         return True
 
 
-def python_candidates(drives, roots=()):
+def python_candidates(disk_pythons, roots=()):
     for key in ("VIRTUAL_ENV", "CONDA_PREFIX"):
         if os.environ.get(key):
             yield from environment_python(Path(os.environ[key]))
@@ -386,21 +421,7 @@ def python_candidates(drives, roots=()):
     for anchor in dict.fromkeys((Path.cwd(), CHECKOUT, home)):
         for name in (".venv", "venv"):
             yield from environment_python(anchor / name)
-    for parent in (home / ".conda/envs", home / ".virtualenvs"):
-        for prefix in sorted(parent.glob("*")):
-            yield from environment_python(prefix)
-    bases = [home]
-    for drive in drives:
-        bases.extend(drive / name for name in ("", "ProgramData", "Software", "Tools", "Apps"))
-    for base in dict.fromkeys(bases):
-        for name in ("miniconda3", "anaconda3", "miniforge3"):
-            prefix = base / name
-            yield from environment_python(prefix)
-            for environment in sorted((prefix / "envs").glob("*")):
-                yield from environment_python(environment)
-        for pattern in ("venv*", ".venv*", "*_venv"):
-            for prefix in sorted(base.glob(pattern)):
-                yield from environment_python(prefix)
+    yield from disk_pythons
 
 
 def unique_pythons(candidates):
@@ -416,7 +437,7 @@ def unique_pythons(candidates):
                 yield path
 
 
-def select_cad_python(packages, drives, roots=()):
+def select_cad_python(packages, disk_pythons, roots=()):
     names = (*CAD_BACKENDS, "numpy")
     available = {name: packages[name]["installed"] for name in names}
     if any(available[name] for name in CAD_BACKENDS):
@@ -424,7 +445,7 @@ def select_cad_python(packages, drives, roots=()):
     code = ("import importlib.util as u, json; "
             f"print(json.dumps({{name: u.find_spec(name) is not None for name in {names!r}}}))")
     checked = 1
-    for path in islice(unique_pythons(python_candidates(drives, roots)), MAX_PYTHON_PROBES):
+    for path in islice(unique_pythons(python_candidates(disk_pythons, roots)), MAX_PYTHON_PROBES):
         checked += 1
         result = command_output([str(path), "-I", "-B", "-c", code], timeout=3)
         if result is None:
@@ -461,12 +482,32 @@ def scan(settings, env_dirs, registered_packages=None):
     packages = {name: package_info(name) for name in PACKAGES}
     roots = tuple(Path(value) for value in dict.fromkeys(settings["extra_search_dirs"] + env_dirs))
     issues = []
-    drives = windows_drives()
+    deadline = monotonic() + DISCOVERY_SECONDS
     records = ()
     if os.name == "nt":
         import winreg
 
-        records = tuple(uninstall_records(winreg))
+        records = tuple(uninstall_records(winreg, deadline))
+    paths = {}
+    for name in TOOLS[:2]:
+        pinned_tool = settings["registered_tools"].get(name)
+        if pinned_tool and file_exists(Path(pinned_tool)):
+            paths[name] = Path(pinned_tool)
+            continue
+        if pinned_tool:
+            diagnose(issues, "registered_tool_unavailable", "warning",
+                     f"The registered {name} executable was inaccessible. Automatic discovery was run.",
+                     f"Reconnect it and run --refresh, or replace it with --set-tool {name}=PATH.")
+        paths[name] = find_tool(name, records, roots, deadline)
+    disk_tools, disk_pythons = drive_candidates(windows_drives(), deadline)
+    tools = {}
+    for name, path in paths.items():
+        path = path or disk_tools.get(name)
+        timeout = (DISCOVERY_SECONDS if path and str(path) == settings["registered_tools"].get(name)
+                   else deadline - monotonic())
+        tools[name] = {"installed": path is not None, "executable": str(path) if path else None,
+                       "version": tool_version(path, timeout) if path else None}
+    tools["solidworks"] = {"installed": solidworks_registered(), "executable": None, "version": None}
     pinned = settings["registered_python"]
     if pinned and registered_packages is None and file_exists(Path(pinned)) and not freecad_python(Path(pinned)):
         registered_packages = probe_registered_python(pinned)
@@ -479,24 +520,11 @@ def scan(settings, env_dirs, registered_packages=None):
             diagnose(issues, "registered_python_unavailable", "warning",
                      "The registered CAD interpreter could not be used. Automatic discovery was run.",
                      "Reconnect the directory and run --refresh, or replace it with --set-python.")
-        cad_executable, cad_packages, checked = select_cad_python(packages, drives, roots)
+        cad_executable, cad_packages, checked = select_cad_python(packages, disk_pythons, roots)
     if not any(cad_packages[name] for name in CAD_BACKENDS):
         diagnose(issues, "missing_cad_python", "warning",
                  f"No build123d or cadquery discovered in {checked} inspected Python interpreter(s).",
                  "Use --add-dir or --set-python to register a custom CAD environment.")
-    tools = {}
-    for name in ("freecadcmd", "openscad"):
-        pinned_tool = settings["registered_tools"].get(name)
-        path = Path(pinned_tool) if pinned_tool and file_exists(Path(pinned_tool)) else None
-        if path is None:
-            if pinned_tool:
-                diagnose(issues, "registered_tool_unavailable", "warning",
-                         f"The registered {name} executable was inaccessible. Automatic discovery was run.",
-                         f"Reconnect it and run --refresh, or replace it with --set-tool {name}=PATH.")
-            path = find_tool(name, drives, records, roots)
-        tools[name] = {"installed": path is not None, "executable": str(path) if path else None,
-                       "version": tool_version(path) if path else None}
-    tools["solidworks"] = {"installed": solidworks_registered(), "executable": None, "version": None}
     if not tools["freecadcmd"]["installed"]:
         diagnose(issues, "missing_freecadcmd", "warning", "FreeCADCmd was not discovered.",
                  "Add the portable executable's folder to PATH or use --add-dir or --set-tool freecadcmd=PATH.")

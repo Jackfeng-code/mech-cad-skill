@@ -7,6 +7,7 @@ import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import monotonic
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
@@ -197,23 +198,36 @@ def discovery_cases(folder):
     detector = module_from_spec(spec)
     spec.loader.exec_module(detector)
 
-    print("CASE detect_env simulated cross-drive portable installs")
+    print("CASE detect_env two-level automatic portable tools and venv discovery")
     drive_d, drive_e = folder / "drive-d", folder / "drive-e"
-    freecad = drive_d / "Software/FreeCAD portable/bin/FreeCADCmd.exe"
-    openscad = drive_e / "Program Files/OpenSCAD nightly/openscad.com"
+    freecad = drive_d / "misc collection/FreeCAD portable/bin/FreeCADCmd.exe"
+    openscad = drive_e / "OpenSCAD nightly/openscad.com"
+    venv_bin = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+    venvs = [drive_d / "misc collection" / "custom-env", drive_e / "env-at-root",
+             drive_d / "Users" / "skipped-env", drive_d / ".hidden" / "hidden-env",
+             drive_d / "misc collection" / "deeper" / "three-level-env",
+             freecad.parent.parent]
+    for venv in venvs:
+        (venv / venv_bin).parent.mkdir(parents=True, exist_ok=True)
+        (venv / "pyvenv.cfg").touch()
+        (venv / venv_bin).touch()
     for exe in (freecad, openscad):
-        exe.parent.mkdir(parents=True)
+        exe.parent.mkdir(parents=True, exist_ok=True)
         exe.touch()
-    assert freecad in detector.windows_install_candidates("freecadcmd", (drive_d, drive_e), [])
-    assert openscad in detector.windows_install_candidates("openscad", (drive_d, drive_e), [])
+    assert detector.drive_candidates((drive_d, drive_e), monotonic()) == ({}, [])
+    tools, pythons = detector.drive_candidates((drive_d, drive_e), monotonic() + 2)
+    assert tools == {"freecadcmd": freecad, "openscad": openscad}
+    assert set(pythons) == {venv / venv_bin for venv in venvs[:2]}
     print("PASS")
 
     print("CASE detect_env uninstall InstallLocation and DisplayIcon")
     records = [{"DisplayName": "FreeCAD 1.0", "InstallLocation": f'"{freecad.parent.parent}"'},
                {"DisplayName": "OpenSCAD nightly", "DisplayIcon": f'"{openscad}",-2'},
                {"DisplayName": "Unrelated", "InstallLocation": str(folder)}]
-    assert freecad in detector.windows_install_candidates("freecadcmd", (), records)
-    assert openscad in detector.windows_install_candidates("openscad", (), records)
+    for tool, product, expected in (("freecadcmd", "FreeCAD", freecad),
+                                    ("openscad", "OpenSCAD", openscad)):
+        assert any(expected in detector.tool_files(tool, path)
+                   for path in detector.installed_directories(product, records))
     assert list(detector.installed_directories("FreeCAD", records)) == [freecad.parent.parent]
     print("PASS")
 
