@@ -14,6 +14,10 @@ python scripts/detect_env.py --no-cache
 
 推荐方案依据包可见性、命令路径或注册表记录，调用时仍需验证工具可用。用户显式指定的引擎优先，探测不到先刷新复核。Python 建模及校验与 FreeCAD 或外部 CAD 分别独立启动，只以公共坐标、单位 mm 的 STEP/STL 文件交接。禁止把 FreeCAD 内置 Python 加入系统 `PYTHONPATH`。
 
+Windows 通过 PATH、卸载注册表和本地盘符常见安装目录浅层查找 FreeCADCmd 与 OpenSCAD。当前解释器缺少 CAD 包时，脚本收集 Conda 环境记录、已激活的环境、Windows Python Launcher 和常见虚拟环境目录，最多试探 12 个现有解释器，每次上限 3 秒。缓存结构升级后自动重扫。
+
+`python_env.packages` 描述当前调用环境，`cad_executable` 和 `cad_packages` 描述发现的 Python CAD 环境。调用时将探测返回的路径作为独立进程的可执行文件，例如 PowerShell 中运行 `& $probe.python_env.cad_executable scripts/check.py seat.step`，其中 `$probe` 是解析后的探测 JSON，`cad_executable` 须非空。STEP 推荐要求该环境同时能看到 NumPy。
+
 ## 模型检查
 
 用已有 NumPy 读取 ASCII/二进制 STL。SciPy 可选，用于凸体线性规划精查。缺少 SciPy 时用 NumPy 窄相。STEP 优先使用可选的 `build123d`，导入库失败时回退到 `cadquery`。两个后端都无法导入时返回 REVIEW（退出码 2）。不得自动安装。每个文件一个零件，保持公共装配坐标，STL 无单位须确认 mm。相对输入优先查当前工作目录，不存在时回退到 Skill 根目录，也可传绝对路径。示例从 Skill 根目录运行。

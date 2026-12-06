@@ -155,4 +155,14 @@ CASE detect_env.py corrupt JSON
 PASS cache_hit=false
 CASE detect_env.py cache write unavailable
 PASS cache_hit=false
-30/30 cases passed, temporary models, PNG and cache removed
+CASE detect_env.py schema 1 migration
+PASS cache_hit=false
+CASE detect_env.py invalid CAD interpreter
+PASS cache_hit=false
+CASE detect_env simulated cross-drive portable installs
+PASS
+CASE detect_env uninstall InstallLocation and DisplayIcon
+PASS
+CASE detect_env bounded independent Python probes
+PASS
+35/35 cases passed, temporary models, PNG and cache removed

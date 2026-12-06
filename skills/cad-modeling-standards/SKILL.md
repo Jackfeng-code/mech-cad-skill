@@ -9,6 +9,7 @@ description: 设计、修改或审查可制造的机械零件与装配体时使�
 
 - 实际建模、校验或出图前，从 Skill 根目录运行 `python scripts/detect_env.py` 读取本机工具链缓存。记录的程序路径失效会自动重扫，安装新工具后用 `--refresh`。
 - 用户显式指定的建模或出图引擎优先。`recommended_pipeline` 仅在用户未指定时作为默认建议。若探测未找到指定工具，先用 `--refresh` 复核并告知用户，再共同确定后续工具。
+- 使用 Python CAD 建模或校验 STEP 时，若探测返回 `python_env.cad_executable`，直接以该解释器启动独立进程执行建模脚本或 `scripts/check.py`。
 - Python 建模及校验与 FreeCAD 或其他外部 CAD 分别在独立进程调用，仅通过公共坐标、单位 mm 的 STEP/STL 文件交接。禁止将 FreeCAD 内置 Python 加入系统 `PYTHONPATH`。缓存说明见 [工具链探测](references/check.md#工具链探测)。
 
 建模前逐件声明 `目标工艺 | 材料及牌号 | 单位 mm | 右手系及基准 | 构建方向或装夹方向 | 载荷与运动 | 配合目标`。优先沿用已知条件。缺工艺或材料时，先询问并暂停实体定型，可先列参数和风险。用户授权默认时用 FDM + PLA，PETG 单独标定。打印默认沿 +Z 逐层构建，记录装配到打印的变换。

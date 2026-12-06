@@ -1,5 +1,5 @@
 """Generate disposable CAD fixtures and exercise the real CLI from another cwd."""
-from importlib.util import find_spec
+from importlib.util import find_spec, module_from_spec, spec_from_file_location
 import json
 import os
 from pathlib import Path
@@ -7,6 +7,7 @@ import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 CHECK = HERE.parent / "scripts" / "check.py"
@@ -94,7 +95,7 @@ def detection_cases(folder):
         print("CASE detect_env.py", case)
         env = {**os.environ, "CAD_STANDARDS_ENV_CACHE": str(path)}
         proc = subprocess.run([sys.executable, "-B", str(DETECT), *options], env=env,
-                              cwd=folder, capture_output=True, text=True, timeout=30)
+                              cwd=folder, capture_output=True, text=True, timeout=60)
         assert proc.returncode == 0, proc.stderr
         data = json.loads(proc.stdout)
         assert data["cache_hit"] is hit
@@ -107,7 +108,7 @@ def detection_cases(folder):
 
     detect("first scan", False)
     stored = json.loads(cache.read_text(encoding="utf-8"))
-    assert stored["schema_version"] >= 1 and "cache_hit" not in stored
+    assert stored["schema_version"] == 2 and "cache_hit" not in stored
     detect("cache reuse", True)
     stored["external_tools"]["freecadcmd"]["executable"] = str(folder / "missing-tool")
     cache.write_text(json.dumps(stored), encoding="utf-8")
@@ -125,7 +126,65 @@ def detection_cases(folder):
 
     detect("cache write unavailable", False, path=cache / "env_cache.json", warning=True)
     assert cache.is_file()
-    return 7
+
+    stored = json.loads(cache.read_text(encoding="utf-8"))
+    stored["schema_version"] = 1
+    cache.write_text(json.dumps(stored), encoding="utf-8")
+    detect("schema 1 migration", False)
+    stored = json.loads(cache.read_text(encoding="utf-8"))
+    assert stored["schema_version"] == 2
+    stored["python_env"]["cad_executable"] = str(folder / "missing-cad-python")
+    cache.write_text(json.dumps(stored), encoding="utf-8")
+    detect("invalid CAD interpreter", False)
+    restored = json.loads(cache.read_text(encoding="utf-8"))["python_env"]["cad_executable"]
+    assert restored is None or Path(restored).is_file()
+    return 9
+
+
+def discovery_cases(folder):
+    spec = spec_from_file_location("detect_env", DETECT)
+    detector = module_from_spec(spec)
+    spec.loader.exec_module(detector)
+
+    print("CASE detect_env simulated cross-drive portable installs")
+    drive_d, drive_e = folder / "drive-d", folder / "drive-e"
+    freecad = drive_d / "Software/FreeCAD portable/bin/FreeCADCmd.exe"
+    openscad = drive_e / "Program Files/OpenSCAD nightly/openscad.com"
+    for exe in (freecad, openscad):
+        exe.parent.mkdir(parents=True)
+        exe.touch()
+    assert freecad in detector.windows_install_candidates("freecadcmd", (drive_d, drive_e), [])
+    assert openscad in detector.windows_install_candidates("openscad", (drive_d, drive_e), [])
+    print("PASS")
+
+    print("CASE detect_env uninstall InstallLocation and DisplayIcon")
+    records = [{"DisplayName": "FreeCAD 1.0", "InstallLocation": f'"{freecad.parent.parent}"'},
+               {"DisplayName": "OpenSCAD nightly", "DisplayIcon": f'"{openscad}",-2'},
+               {"DisplayName": "Unrelated", "InstallLocation": str(folder)}]
+    assert freecad in detector.windows_install_candidates("freecadcmd", (), records)
+    assert openscad in detector.windows_install_candidates("openscad", (), records)
+    assert list(detector.installed_directories("FreeCAD", records)) == [freecad.parent.parent]
+    print("PASS")
+
+    print("CASE detect_env bounded independent Python probes")
+    candidates = [folder / f"python-{index}" for index in range(13)]
+    for candidate in candidates:
+        candidate.touch()
+    packages = {name: {"installed": False} for name in detector.PACKAGES}
+    found = {"build123d": True, "cadquery": False, "numpy": True}
+    valid = subprocess.CompletedProcess([], 0, stdout=json.dumps(found))
+    with patch.object(detector, "python_candidates", return_value=iter(
+            [Path(sys.executable), candidates[0], *candidates])), patch.object(
+            detector, "command_output", side_effect=[None, valid]) as probe:
+        assert detector.select_cad_python(packages, ()) == (str(candidates[1]), found)
+        assert probe.call_count == 2
+        assert all(call.kwargs["timeout"] == 3 for call in probe.call_args_list)
+    with patch.object(detector, "python_candidates", return_value=iter(candidates)), patch.object(
+            detector, "command_output", return_value=None) as probe:
+        assert detector.select_cad_python(packages, ())[0] is None
+        assert probe.call_count == 12
+    print("PASS")
+    return 3
 
 
 def main():
@@ -200,6 +259,7 @@ def main():
         write(outside / "part.stl", cube(0))
         run(outside, ["part.stl"], 0, "RESULT PASS", cwd_relative=True)
         passed += detection_cases(outside)
+        passed += discovery_cases(outside)
     assert not outside.exists()
     print(f"{passed}/{passed} cases passed, temporary models, PNG and cache removed")
 
