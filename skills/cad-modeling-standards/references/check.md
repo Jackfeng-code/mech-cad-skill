@@ -10,13 +10,23 @@ python scripts/detect_env.py --refresh
 python scripts/detect_env.py --no-cache
 ```
 
-首次扫描写入用户级 JSON。之后若缓存结构、当前解释器和已记录程序路径有效，直接返回 `cache_hit: true`。安装或卸载工具及 Python 包后用 `--refresh` 更新。`--no-cache` 只扫描。Windows 默认使用 `%LOCALAPPDATA%/cad-modeling-standards/env_cache.json`，其余系统或 Windows 缺少该变量时使用 `~/.config/cad-modeling-standards/env_cache.json`。可用 `CAD_STANDARDS_ENV_CACHE` 指定仓库外的文件。缓存不可写时，标准错误提示跳过，标准输出仍返回 JSON，退出码为 0。缓存和探测 JSON 含本机路径，留在本机。
+首次扫描写入用户级 JSON。缓存结构和已记录程序路径有效时，即使改用其他解释器调用，也可返回 `cache_hit: true`。其中 `python_env.executable` 和 `packages` 描述生成该结果时的环境。安装或卸载工具及 Python 包后用 `--refresh` 更新。`--no-cache` 忽略已存登记，只扫描，仍读取自定义搜索目录环境变量。Windows 默认使用 `%LOCALAPPDATA%/cad-modeling-standards/env_cache.json`，其余系统或 Windows 缺少该变量时使用 `~/.config/cad-modeling-standards/env_cache.json`。可用 `CAD_STANDARDS_ENV_CACHE` 指定仓库外的文件。缓存不可写时仍输出 JSON 并返回 0，`diagnostics` 提示后续操作。缓存和探测 JSON 含本机路径，留在本机。
 
 推荐方案依据包可见性、命令路径或注册表记录，调用时仍需验证工具可用。用户显式指定的引擎优先，探测不到先刷新复核。Python 建模及校验与 FreeCAD 或外部 CAD 分别独立启动，只以公共坐标、单位 mm 的 STEP/STL 文件交接。禁止把 FreeCAD 内置 Python 加入系统 `PYTHONPATH`。
 
 Windows 通过 PATH、卸载注册表和本地盘符常见安装目录浅层查找 FreeCADCmd 与 OpenSCAD。当前解释器缺少 CAD 包时，脚本收集 Conda 环境记录、已激活的环境、Windows Python Launcher 和常见虚拟环境目录，最多试探 12 个现有解释器，每次上限 3 秒。缓存结构升级后自动重扫。
 
-`python_env.packages` 描述当前调用环境，`cad_executable` 和 `cad_packages` 描述发现的 Python CAD 环境。调用时将探测返回的路径作为独立进程的可执行文件，例如 PowerShell 中运行 `& $probe.python_env.cad_executable scripts/check.py seat.step`，其中 `$probe` 是解析后的探测 JSON，`cad_executable` 须非空。STEP 推荐要求该环境同时能看到 NumPy。
+`cad_executable` 和 `cad_packages` 描述选中的 Python CAD 环境。调用时将探测返回的路径作为独立进程的可执行文件，例如 PowerShell 中运行 `& $probe.python_env.cad_executable scripts/check.py seat.step`，其中 `$probe` 是解析后的探测 JSON，`cad_executable` 须非空。STEP 推荐要求该环境同时能看到 NumPy。
+
+扫描也检查当前目录及上两层的 `.venv` / `venv`。可用 `CAD_STANDARDS_SEARCH_DIRS` 补充浅层搜索目录，Windows 用分号分隔，macOS/Linux 用冒号分隔。以下命令使用示意路径，运行时替换成自己的目录或可执行文件。
+
+```sh
+python scripts/detect_env.py --add-dir "./portable-tools" --add-dir "./python-envs"
+python scripts/detect_env.py --set-python "./.venv/bin/python"
+python scripts/detect_env.py --set-tool "freecadcmd=./portable-tools/FreeCAD/bin/FreeCADCmd"
+```
+
+Windows 的虚拟环境解释器通常为 `.venv/Scripts/python.exe`，外部工具也可用 `--set-tool openscad=PATH` 登记。显式登记会重扫并写用户缓存，`--set-python` 返回已登记环境的包版本。切到其他项目时，可在项目目录用 `--refresh` 更新自动发现结果。JSON 始终含 `diagnostics` 数组，每项给出 `code`、`level`、`message` 和 `hint`。若缓存被沙箱拦截，可在普通终端用 `--refresh` 初始化后重新登记。
 
 ## 模型检查
 

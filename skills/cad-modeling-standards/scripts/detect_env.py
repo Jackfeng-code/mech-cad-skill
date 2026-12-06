@@ -13,8 +13,9 @@ from itertools import islice
 from tempfile import NamedTemporaryFile
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 CACHE_ENV = "CAD_STANDARDS_ENV_CACHE"
+SEARCH_ENV = "CAD_STANDARDS_SEARCH_DIRS"
 PACKAGES = ("numpy", "scipy", "matplotlib", "build123d", "cadquery")
 CAD_BACKENDS = ("build123d", "cadquery")
 MAX_PYTHON_PROBES = 12
@@ -42,13 +43,22 @@ def cache_outside_repository(path):
     return path != CHECKOUT and CHECKOUT not in path.parents
 
 
-def read_cache(path):
+def load_cache(path):
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def read_cache(data, env_dirs):
+    try:
         if type(data["schema_version"]) is not int or data["schema_version"] != SCHEMA_VERSION:
             return None
+        if data["search_dirs_env"] != env_dirs or not isinstance(data["diagnostics"], list):
+            return None
         python = data["python_env"]
-        if python["executable"] != sys.executable or python["version"] != platform.python_version():
+        if not isinstance(python["version"], str) or not isinstance(python["executable"], str):
             return None
         if not all(isinstance(python["cad_packages"][name], bool)
                    for name in (*CAD_BACKENDS, "numpy")):
@@ -95,6 +105,7 @@ def write_cache(path, data):
             json.dump(data, stream, ensure_ascii=False, indent=2)
             stream.write("\n")
         temporary.replace(path)
+        return True
     except OSError as exc:
         print(f"Skipping cache write ({type(exc).__name__}); probe result is available.",
               file=sys.stderr)
@@ -104,6 +115,33 @@ def write_cache(path, data):
                 temporary.unlink(missing_ok=True)
             except OSError:
                 pass
+    return False
+
+
+def diagnose(items, code, level, message, hint):
+    items.append({"code": code, "level": level, "message": message, "hint": hint})
+
+
+def file_exists(path):
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
+def shallow_glob(path, pattern):
+    try:
+        return sorted(path.glob(pattern))
+    except OSError:
+        return []
+
+
+def user_path(value):
+    return Path(os.path.expandvars(value)).expanduser().absolute()
+
+
+def recorded_paths(values):
+    return [value for value in values if isinstance(value, str) and Path(value).is_absolute()]
 
 
 def package_info(name):
@@ -218,15 +256,39 @@ def install_candidates(tool, drives, records):
             yield directory / "FreeCADCmd"
 
 
-def find_tool(tool, drives, records):
+def portable_tool_candidates(tool, roots):
+    product = "freecad" if tool == "freecadcmd" else "openscad"
+    for root in roots:
+        folders = [root, *(p for p in shallow_glob(root, "*") if p.name.casefold().startswith(product))]
+        for folder in folders:
+            yield from tool_files(tool, folder)
+            if tool == "freecadcmd":
+                for path in shallow_glob(folder / "bin", "FreeCADCmd*"):
+                    if path.suffix.lower() in ("", ".exe"):
+                        yield path
+                yield folder / "bin" / "freecadcmd"
+                yield folder / "Contents/MacOS/FreeCADCmd"
+            else:
+                yield folder / "bin" / "openscad"
+                yield folder / "openscad"
+                if folder.name.casefold().startswith("openscad"):
+                    if folder.suffix.lower() == ".appimage":
+                        yield folder
+                    yield folder / "Contents/MacOS/OpenSCAD"
+
+
+def find_tool(tool, drives, records, roots=()):
+    for candidate in portable_tool_candidates(tool, roots):
+        if file_exists(candidate) and (os.name == "nt" or os.access(candidate, os.X_OK)):
+            return candidate.absolute()
     names = ("freecadcmd", "FreeCADCmd", "freecad-cmd") if tool == "freecadcmd" else (
         ("openscad.com", "openscad.exe", "openscad") if os.name == "nt" else ("openscad",))
     for name in names:
         found = shutil.which(name)
-        if found and Path(found).is_file():
+        if found and file_exists(Path(found)):
             return Path(found).absolute()
     for candidate in install_candidates(tool, drives, records):
-        if candidate.is_file() and (os.name == "nt" or os.access(candidate, os.X_OK)):
+        if file_exists(candidate) and (os.name == "nt" or os.access(candidate, os.X_OK)):
             return candidate.absolute()
     return None
 
@@ -280,10 +342,30 @@ def environment_python(prefix):
         yield prefix / "bin" / "python3"
 
 
-def python_candidates(drives):
+def project_pythons(anchor):
+    for base in (anchor, *islice(anchor.parents, 2)):
+        for name in (".venv", "venv"):
+            yield from environment_python(base / name)
+
+
+def freecad_python(path):
+    def in_freecad(location):
+        return any(part.casefold().startswith("freecad") for part in location.parts)
+
+    try:
+        return in_freecad(path) or in_freecad(path.resolve())
+    except (OSError, RuntimeError):
+        return True
+
+
+def python_candidates(drives, roots=()):
     for key in ("VIRTUAL_ENV", "CONDA_PREFIX"):
         if os.environ.get(key):
             yield from environment_python(Path(os.environ[key]))
+    yield from project_pythons(Path.cwd())
+    for root in roots:
+        for prefix in (root, *shallow_glob(root, "*")):
+            yield from environment_python(prefix)
     home = Path.home()
     try:
         entries = (home / ".conda" / "environments.txt").read_text(encoding="utf-8-sig")
@@ -330,21 +412,20 @@ def unique_pythons(candidates):
         key = os.path.normcase(os.path.abspath(path))
         if key not in seen:
             seen.add(key)
-            try:
-                if path.is_file():
-                    yield path
-            except OSError:
-                continue
+            if file_exists(path) and not freecad_python(path):
+                yield path
 
 
-def select_cad_python(packages, drives):
+def select_cad_python(packages, drives, roots=()):
     names = (*CAD_BACKENDS, "numpy")
     available = {name: packages[name]["installed"] for name in names}
     if any(available[name] for name in CAD_BACKENDS):
-        return sys.executable, available
+        return sys.executable, available, 1
     code = ("import importlib.util as u, json; "
             f"print(json.dumps({{name: u.find_spec(name) is not None for name in {names!r}}}))")
-    for path in islice(unique_pythons(python_candidates(drives)), MAX_PYTHON_PROBES):
+    checked = 1
+    for path in islice(unique_pythons(python_candidates(drives, roots)), MAX_PYTHON_PROBES):
+        checked += 1
         result = command_output([str(path), "-I", "-B", "-c", code], timeout=3)
         if result is None:
             continue
@@ -352,27 +433,73 @@ def select_cad_python(packages, drives):
             found = json.loads(result.stdout)
             if (all(isinstance(found[name], bool) for name in names)
                     and any(found[name] for name in CAD_BACKENDS)):
-                return str(path), found
+                return str(path), found, checked
         except (ValueError, KeyError, TypeError):
             continue
-    return None, available
+    return None, available, checked
 
 
-def scan():
+def probe_registered_python(path):
+    # Import only this script's standard-library helpers in the other interpreter.
+    code = ("import json, runpy, sys; m=runpy.run_path(sys.argv[1]); "
+            "print(json.dumps({n: m['package_info'](n) for n in m['PACKAGES']}))")
+    result = command_output([str(path), "-I", "-B", "-c", code, str(Path(__file__).resolve())],
+                            timeout=3)
+    if result is not None:
+        try:
+            packages = json.loads(result.stdout)
+            if all(isinstance(packages[name]["installed"], bool)
+                   and (packages[name]["version"] is None
+                        or isinstance(packages[name]["version"], str)) for name in PACKAGES):
+                return packages
+        except (ValueError, KeyError, TypeError):
+            pass
+    return None
+
+
+def scan(settings, env_dirs, registered_packages=None):
     packages = {name: package_info(name) for name in PACKAGES}
+    roots = tuple(Path(value) for value in dict.fromkeys(settings["extra_search_dirs"] + env_dirs))
+    issues = []
     drives = windows_drives()
     records = ()
     if os.name == "nt":
         import winreg
 
         records = tuple(uninstall_records(winreg))
-    cad_executable, cad_packages = select_cad_python(packages, drives)
+    pinned = settings["registered_python"]
+    if pinned and registered_packages is None and file_exists(Path(pinned)) and not freecad_python(Path(pinned)):
+        registered_packages = probe_registered_python(pinned)
+    if registered_packages is not None:
+        cad_executable = pinned
+        cad_packages = {name: registered_packages[name]["installed"] for name in (*CAD_BACKENDS, "numpy")}
+        checked = 1
+    else:
+        if pinned:
+            diagnose(issues, "registered_python_unavailable", "warning",
+                     "The registered CAD interpreter could not be used. Automatic discovery was run.",
+                     "Reconnect the directory and run --refresh, or replace it with --set-python.")
+        cad_executable, cad_packages, checked = select_cad_python(packages, drives, roots)
+    if not any(cad_packages[name] for name in CAD_BACKENDS):
+        diagnose(issues, "missing_cad_python", "warning",
+                 f"No build123d or cadquery discovered in {checked} inspected Python interpreter(s).",
+                 "Use --add-dir or --set-python to register a custom CAD environment.")
     tools = {}
     for name in ("freecadcmd", "openscad"):
-        path = find_tool(name, drives, records)
+        pinned_tool = settings["registered_tools"].get(name)
+        path = Path(pinned_tool) if pinned_tool and file_exists(Path(pinned_tool)) else None
+        if path is None:
+            if pinned_tool:
+                diagnose(issues, "registered_tool_unavailable", "warning",
+                         f"The registered {name} executable was inaccessible. Automatic discovery was run.",
+                         f"Reconnect it and run --refresh, or replace it with --set-tool {name}=PATH.")
+            path = find_tool(name, drives, records, roots)
         tools[name] = {"installed": path is not None, "executable": str(path) if path else None,
                        "version": tool_version(path) if path else None}
     tools["solidworks"] = {"installed": solidworks_registered(), "executable": None, "version": None}
+    if not tools["freecadcmd"]["installed"]:
+        diagnose(issues, "missing_freecadcmd", "warning", "FreeCADCmd was not discovered.",
+                 "Add the portable executable's folder to PATH or use --add-dir or --set-tool freecadcmd=PATH.")
     modeling = next((name for name in CAD_BACKENDS if cad_packages[name]), None)
     step = modeling
     if modeling is None:
@@ -380,9 +507,15 @@ def scan():
                         None)
     return {
         "schema_version": SCHEMA_VERSION,
+        **settings,
+        "search_dirs_env": env_dirs,
+        "diagnostics": issues,
         "python_env": {"executable": sys.executable, "version": platform.python_version(),
                        "packages": packages, "cad_executable": cad_executable,
-                       "cad_packages": cad_packages},
+                       "cad_packages": cad_packages,
+                       "registered_package_versions": (
+                           {name: info["version"] for name, info in registered_packages.items()}
+                           if registered_packages is not None else None)},
         "external_tools": tools,
         "recommended_pipeline": {
             "modeling_3d": modeling,
@@ -395,12 +528,60 @@ def scan():
     }
 
 
+def update_settings(args, parser, saved):
+    def saved_paths(value):
+        return recorded_paths(value) if isinstance(value, list) else []
+
+    directories = saved_paths(saved.get("extra_search_dirs"))
+    python = saved_paths([saved.get("registered_python")])
+    tools = saved.get("registered_tools")
+    tools = ({name: tools[name] for name in TOOLS[:2] if name in tools
+              and saved_paths([tools[name]])} if isinstance(tools, dict) else {})
+    for value in args.add_dir:
+        path = user_path(value)
+        try:
+            exists = path.is_dir()
+        except OSError:
+            exists = False
+        if not exists:
+            parser.error("--add-dir requires an existing directory")
+        directories.append(str(path))
+    registered_packages = None
+    if args.set_python is not None:
+        path = user_path(args.set_python)
+        if not file_exists(path) or freecad_python(path):
+            parser.error("--set-python requires an existing standalone Python executable")
+        registered_packages = probe_registered_python(path)
+        if registered_packages is None:
+            parser.error("--set-python interpreter probe failed")
+        python = [str(path)]
+    for value in args.set_tool:
+        name, separator, executable = value.partition("=")
+        if not separator or name not in TOOLS[:2] or not executable:
+            parser.error("--set-tool requires freecadcmd=PATH or openscad=PATH")
+        path = user_path(executable)
+        if not file_exists(path):
+            parser.error("--set-tool requires an existing executable file")
+        tools[name] = str(path)
+    return ({"extra_search_dirs": list(dict.fromkeys(directories)),
+             "registered_python": python[0] if python else None,
+             "registered_tools": tools}, registered_packages)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--refresh", action="store_true", help="rescan and update the cache")
     mode.add_argument("--no-cache", action="store_true", help="scan without reading or writing cache")
+    parser.add_argument("--add-dir", action="append", default=[], metavar="DIR",
+                        help="persist an additional shallow search directory")
+    parser.add_argument("--set-python", metavar="PATH", help="persist and probe a CAD Python")
+    parser.add_argument("--set-tool", action="append", default=[], metavar="NAME=PATH",
+                        help="persist a FreeCADCmd or OpenSCAD executable")
     args = parser.parse_args()
+    registering = bool(args.add_dir or args.set_python is not None or args.set_tool)
+    if args.no_cache and registering:
+        parser.error("registration requires cache access")
     path = None
     if not args.no_cache:
         try:
@@ -411,12 +592,19 @@ def main():
         except (OSError, ValueError, RuntimeError):
             print("Skipping cache access: cache path unavailable.", file=sys.stderr)
             path = None
-    data = read_cache(path) if path is not None and not args.refresh else None
+    saved = load_cache(path) if path is not None else {}
+    env_dirs = list(dict.fromkeys(str(user_path(value.strip()))
+                                 for value in os.environ.get(SEARCH_ENV, "").split(os.pathsep)
+                                 if value.strip()))
+    data = read_cache(saved, env_dirs) if not args.refresh and not registering else None
     hit = data is not None
     if not hit:
-        data = scan()
-        if path is not None:
-            write_cache(path, data)
+        settings, registered_packages = update_settings(args, parser, saved)
+        data = scan(settings, env_dirs, registered_packages)
+        if not args.no_cache and (path is None or not write_cache(path, data)):
+            diagnose(data["diagnostics"], "cache_write_blocked", "warning",
+                     "The user cache could not be written. Registrations from this run were not saved.",
+                     "Run --refresh in a regular terminal to initialize the cache, then retry registration if needed.")
     print(json.dumps({**data, "cache_hit": hit}, ensure_ascii=True, indent=2))
     return 0
 

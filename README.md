@@ -50,6 +50,8 @@ python skills/cad-modeling-standards/scripts/detect_env.py --no-cache
 
 缓存位于仓库外。Windows 使用 `%LOCALAPPDATA%/cad-modeling-standards/env_cache.json`，macOS、Linux 及缺少该变量的 Windows 使用 `~/.config/cad-modeling-standards/env_cache.json`。可通过 `CAD_STANDARDS_ENV_CACHE` 指定仓库外路径。缓存不可写时仍输出探测 JSON。用户显式指定的工具优先。Python 与 FreeCAD 或外部 CAD 独立运行，通过公共坐标、单位 mm 的 STEP/STL 文件交接。
 
+便携包和自定义环境可通过 `CAD_STANDARDS_SEARCH_DIRS` 指定搜索目录，使用系统路径分隔符。持久登记使用 `--add-dir DIR`、`--set-python PATH` 或 `--set-tool freecadcmd=PATH`（也支持 `openscad=PATH`）。结果中的 `diagnostics` 给出未发现工具或缓存不可写的原因和下一步命令。示例见[工具链探测](skills/cad-modeling-standards/references/check.md#工具链探测)。
+
 从本仓库根目录运行。检查 STL 需要 Python 和 NumPy。SciPy 可选，用于凸体精查。STEP 检查优先使用可选的 `build123d`，缺少时回退到 `cadquery`。两个后端都无法导入时，STEP 检查返回 REVIEW（退出码 2）。
 
 ```sh

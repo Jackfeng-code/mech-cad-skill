@@ -91,24 +91,35 @@ def step_cases(folder):
 def detection_cases(folder):
     cache = folder / "env_cache.json"
 
-    def detect(case, hit, *options, path=cache, warning=False):
+    def detect(case, hit, *options, path=cache, warning=False, search="", cwd=folder):
         print("CASE detect_env.py", case)
-        env = {**os.environ, "CAD_STANDARDS_ENV_CACHE": str(path)}
+        env = {**os.environ, "CAD_STANDARDS_ENV_CACHE": str(path), "CAD_STANDARDS_SEARCH_DIRS": search}
         proc = subprocess.run([sys.executable, "-B", str(DETECT), *options], env=env,
-                              cwd=folder, capture_output=True, text=True, timeout=60)
+                              cwd=cwd, capture_output=True, text=True, timeout=75)
         assert proc.returncode == 0, proc.stderr
         data = json.loads(proc.stdout)
         assert data["cache_hit"] is hit
         assert {"python_env", "external_tools", "recommended_pipeline", "handoff_rule"} <= data.keys()
-        assert Path(data["python_env"]["executable"]).samefile(sys.executable)
+        assert Path(data["python_env"]["executable"]).is_file()
         assert "STEP/STL" in data["handoff_rule"] and "PYTHONPATH" in data["handoff_rule"]
+        assert isinstance(data["diagnostics"], list)
+        assert all(set(entry) == {"code", "level", "message", "hint"}
+                   and all(isinstance(value, str) and value for value in entry.values())
+                   for entry in data["diagnostics"])
+        issues = {item["code"]: item for item in data["diagnostics"]}
+        assert ("missing_freecadcmd" in issues) != data["external_tools"]["freecadcmd"]["installed"]
+        if not any(data["python_env"]["cad_packages"][n] for n in ("cadquery", "build123d")):
+            assert "inspected Python" in issues["missing_cad_python"]["message"]
+            assert "--set-python" in issues["missing_cad_python"]["hint"]
         if warning:
             assert "Skipping cache write" in proc.stderr
+            assert any(item["code"] == "cache_write_blocked" for item in data["diagnostics"])
         print(f"PASS cache_hit={str(hit).lower()}")
+        return data
 
     detect("first scan", False)
     stored = json.loads(cache.read_text(encoding="utf-8"))
-    assert stored["schema_version"] == 2 and "cache_hit" not in stored
+    assert stored["schema_version"] == 3 and "cache_hit" not in stored
     detect("cache reuse", True)
     stored["external_tools"]["freecadcmd"]["executable"] = str(folder / "missing-tool")
     cache.write_text(json.dumps(stored), encoding="utf-8")
@@ -128,17 +139,57 @@ def detection_cases(folder):
     assert cache.is_file()
 
     stored = json.loads(cache.read_text(encoding="utf-8"))
-    stored["schema_version"] = 1
+    stored["schema_version"] = 2
     cache.write_text(json.dumps(stored), encoding="utf-8")
-    detect("schema 1 migration", False)
+    detect("schema 2 migration", False)
     stored = json.loads(cache.read_text(encoding="utf-8"))
-    assert stored["schema_version"] == 2
+    assert stored["schema_version"] == 3
     stored["python_env"]["cad_executable"] = str(folder / "missing-cad-python")
     cache.write_text(json.dumps(stored), encoding="utf-8")
     detect("invalid CAD interpreter", False)
     restored = json.loads(cache.read_text(encoding="utf-8"))["python_env"]["cad_executable"]
     assert restored is None or Path(restored).is_file()
-    return 9
+    alternate = folder / "other-python"
+    alternate.touch()
+    stored = json.loads(cache.read_text(encoding="utf-8"))
+    stored["python_env"]["executable"] = str(alternate)
+    cache.write_text(json.dumps(stored), encoding="utf-8")
+    reused = detect("cross-interpreter cache reuse", True)
+    assert reused["python_env"]["executable"] == str(alternate)
+
+    portable = folder / "portable"
+    fake = portable / "FreeCAD portable/bin/FreeCADCmd.exe"
+    fake.parent.mkdir(parents=True)
+    fake.touch()
+    fake.chmod(0o755)
+    transient = detect("search dirs from environment", False, "--no-cache", search=str(portable))
+    assert transient["external_tools"]["freecadcmd"]["executable"] == str(fake)
+    assert transient["extra_search_dirs"] == []
+    registered = detect("add directory", False, "--add-dir", str(portable))
+    assert registered["external_tools"]["freecadcmd"]["executable"] == str(fake)
+    assert json.loads(cache.read_text(encoding="utf-8"))["extra_search_dirs"] == [str(portable)]
+    cached = detect("registered directory persists", True)
+    assert cached["external_tools"]["freecadcmd"]["executable"] == str(fake)
+
+    registered = detect("register Python and tools", False, "--set-python", sys.executable,
+                        "--set-tool", f"freecadcmd={fake}",
+                        "--set-tool", f"openscad={sys.executable}")
+    assert Path(registered["python_env"]["cad_executable"]).samefile(sys.executable)
+    assert "numpy" in registered["python_env"]["registered_package_versions"]
+    assert registered["external_tools"]["openscad"]["version"]
+    stored = json.loads(cache.read_text(encoding="utf-8"))
+    assert Path(stored["registered_python"]).samefile(sys.executable)
+    assert stored["registered_tools"]["freecadcmd"] == str(fake)
+    fake.unlink()
+    stored["registered_python"] = str(folder / "gone-python")
+    stored["python_env"]["cad_executable"] = stored["registered_python"]
+    cache.write_text(json.dumps(stored), encoding="utf-8")
+    recovered = detect("stale registrations rescan", False)
+    assert recovered["python_env"]["cad_executable"] != stored["registered_python"]
+    assert recovered["external_tools"]["freecadcmd"]["executable"] != str(fake)
+    assert {"registered_python_unavailable", "registered_tool_unavailable"} <= {
+        issue["code"] for issue in recovered["diagnostics"]}
+    return 15
 
 
 def discovery_cases(folder):
@@ -176,7 +227,7 @@ def discovery_cases(folder):
     with patch.object(detector, "python_candidates", return_value=iter(
             [Path(sys.executable), candidates[0], *candidates])), patch.object(
             detector, "command_output", side_effect=[None, valid]) as probe:
-        assert detector.select_cad_python(packages, ()) == (str(candidates[1]), found)
+        assert detector.select_cad_python(packages, ()) == (str(candidates[1]), found, 3)
         assert probe.call_count == 2
         assert all(call.kwargs["timeout"] == 3 for call in probe.call_args_list)
     with patch.object(detector, "python_candidates", return_value=iter(candidates)), patch.object(
@@ -184,7 +235,20 @@ def discovery_cases(folder):
         assert detector.select_cad_python(packages, ())[0] is None
         assert probe.call_count == 12
     print("PASS")
-    return 3
+
+    print("CASE detect_env parent venv and FreeCAD Python exclusion")
+    project = folder / "sample-project"
+    anchor = project / "nested" / "deeper"
+    candidate = next(detector.environment_python(project / ".venv"))
+    bundled = next(detector.environment_python(folder / "FreeCAD portable"))
+    for path in (candidate, bundled):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    anchor.mkdir(parents=True)
+    assert list(detector.unique_pythons([bundled, *detector.project_pythons(anchor)])) == [candidate]
+    assert candidate not in detector.project_pythons(anchor / "third-level")
+    print("PASS")
+    return 4
 
 
 def main():

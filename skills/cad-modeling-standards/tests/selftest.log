@@ -155,9 +155,21 @@ CASE detect_env.py corrupt JSON
 PASS cache_hit=false
 CASE detect_env.py cache write unavailable
 PASS cache_hit=false
-CASE detect_env.py schema 1 migration
+CASE detect_env.py schema 2 migration
 PASS cache_hit=false
 CASE detect_env.py invalid CAD interpreter
+PASS cache_hit=false
+CASE detect_env.py cross-interpreter cache reuse
+PASS cache_hit=true
+CASE detect_env.py search dirs from environment
+PASS cache_hit=false
+CASE detect_env.py add directory
+PASS cache_hit=false
+CASE detect_env.py registered directory persists
+PASS cache_hit=true
+CASE detect_env.py register Python and tools
+PASS cache_hit=false
+CASE detect_env.py stale registrations rescan
 PASS cache_hit=false
 CASE detect_env simulated cross-drive portable installs
 PASS
@@ -165,4 +177,6 @@ CASE detect_env uninstall InstallLocation and DisplayIcon
 PASS
 CASE detect_env bounded independent Python probes
 PASS
-35/35 cases passed, temporary models, PNG and cache removed
+CASE detect_env parent venv and FreeCAD Python exclusion
+PASS
+42/42 cases passed, temporary models, PNG and cache removed
