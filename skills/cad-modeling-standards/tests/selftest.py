@@ -1,5 +1,7 @@
 """Generate disposable CAD fixtures and exercise the real CLI from another cwd."""
 from importlib.util import find_spec
+import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -9,6 +11,7 @@ from tempfile import TemporaryDirectory
 HERE = Path(__file__).resolve().parent
 CHECK = HERE.parent / "scripts" / "check.py"
 RENDER = HERE.parent / "scripts" / "render_views.py"
+DETECT = HERE.parent / "scripts" / "detect_env.py"
 
 
 def cube(x, side=10):
@@ -84,6 +87,47 @@ def step_cases(folder):
     return 3
 
 
+def detection_cases(folder):
+    cache = folder / "env_cache.json"
+
+    def detect(case, hit, *options, path=cache, warning=False):
+        print("CASE detect_env.py", case)
+        env = {**os.environ, "CAD_STANDARDS_ENV_CACHE": str(path)}
+        proc = subprocess.run([sys.executable, "-B", str(DETECT), *options], env=env,
+                              cwd=folder, capture_output=True, text=True, timeout=30)
+        assert proc.returncode == 0, proc.stderr
+        data = json.loads(proc.stdout)
+        assert data["cache_hit"] is hit
+        assert {"python_env", "external_tools", "recommended_pipeline", "handoff_rule"} <= data.keys()
+        assert Path(data["python_env"]["executable"]).samefile(sys.executable)
+        assert "STEP/STL" in data["handoff_rule"] and "PYTHONPATH" in data["handoff_rule"]
+        if warning:
+            assert "Skipping cache write" in proc.stderr
+        print(f"PASS cache_hit={str(hit).lower()}")
+
+    detect("first scan", False)
+    stored = json.loads(cache.read_text(encoding="utf-8"))
+    assert stored["schema_version"] >= 1 and "cache_hit" not in stored
+    detect("cache reuse", True)
+    stored["external_tools"]["freecadcmd"]["executable"] = str(folder / "missing-tool")
+    cache.write_text(json.dumps(stored), encoding="utf-8")
+    detect("invalid executable", False)
+    refreshed = json.loads(cache.read_text(encoding="utf-8"))
+    path = refreshed["external_tools"]["freecadcmd"]["executable"]
+    assert path is None or Path(path).is_file()
+    detect("forced refresh", False, "--refresh")
+
+    cache.write_text("{corrupt", encoding="utf-8")
+    detect("no cache I/O", False, "--no-cache")
+    assert cache.read_text(encoding="utf-8") == "{corrupt"
+    detect("corrupt JSON", False)
+    assert json.loads(cache.read_text(encoding="utf-8"))["schema_version"] >= 1
+
+    detect("cache write unavailable", False, path=cache / "env_cache.json", warning=True)
+    assert cache.is_file()
+    return 7
+
+
 def main():
     with TemporaryDirectory(dir=HERE) as temp:
         folder = Path(temp)
@@ -155,8 +199,9 @@ def main():
         assert HERE.parent not in outside.resolve().parents
         write(outside / "part.stl", cube(0))
         run(outside, ["part.stl"], 0, "RESULT PASS", cwd_relative=True)
+        passed += detection_cases(outside)
     assert not outside.exists()
-    print(f"{passed}/{passed} cases passed, temporary models and PNG removed")
+    print(f"{passed}/{passed} cases passed, temporary models, PNG and cache removed")
 
 
 if __name__ == "__main__":

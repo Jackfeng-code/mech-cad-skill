@@ -1,5 +1,21 @@
 # 命令行检查
 
+## 工具链探测
+
+在 Skill 根目录运行，使用实际执行建模或校验的 Python。
+
+```sh
+python scripts/detect_env.py
+python scripts/detect_env.py --refresh
+python scripts/detect_env.py --no-cache
+```
+
+首次扫描写入用户级 JSON。之后若缓存结构、当前解释器和已记录程序路径有效，直接返回 `cache_hit: true`。安装或卸载工具及 Python 包后用 `--refresh` 更新。`--no-cache` 只扫描。Windows 默认使用 `%LOCALAPPDATA%/cad-modeling-standards/env_cache.json`，其余系统或 Windows 缺少该变量时使用 `~/.config/cad-modeling-standards/env_cache.json`。可用 `CAD_STANDARDS_ENV_CACHE` 指定仓库外的文件。缓存不可写时，标准错误提示跳过，标准输出仍返回 JSON，退出码为 0。缓存和探测 JSON 含本机路径，留在本机。
+
+推荐方案依据包可见性、命令路径或注册表记录，调用时仍需验证工具可用。用户显式指定的引擎优先，探测不到先刷新复核。Python 建模及校验与 FreeCAD 或外部 CAD 分别独立启动，只以公共坐标、单位 mm 的 STEP/STL 文件交接。禁止把 FreeCAD 内置 Python 加入系统 `PYTHONPATH`。
+
+## 模型检查
+
 用已有 NumPy 读取 ASCII/二进制 STL。SciPy 可选，用于凸体线性规划精查。缺少 SciPy 时用 NumPy 窄相。STEP 优先使用可选的 `build123d`，导入库失败时回退到 `cadquery`。两个后端都无法导入时返回 REVIEW（退出码 2）。不得自动安装。每个文件一个零件，保持公共装配坐标，STL 无单位须确认 mm。相对输入优先查当前工作目录，不存在时回退到 Skill 根目录，也可传绝对路径。示例从 Skill 根目录运行。
 
 ```sh

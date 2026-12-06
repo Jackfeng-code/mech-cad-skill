@@ -40,6 +40,16 @@ ln -s "$(pwd -P)/skills/cad-modeling-standards" "$HOME/.agents/skills/"
 
 ## 快速运行
 
+从仓库根目录探测本机工具链。默认首次扫描并写用户级缓存，后续优先读缓存。安装新工具后用 `--refresh`，只扫描用 `--no-cache`。
+
+```sh
+python skills/cad-modeling-standards/scripts/detect_env.py
+python skills/cad-modeling-standards/scripts/detect_env.py --refresh
+python skills/cad-modeling-standards/scripts/detect_env.py --no-cache
+```
+
+缓存位于仓库外。Windows 使用 `%LOCALAPPDATA%/cad-modeling-standards/env_cache.json`，macOS、Linux 及缺少该变量的 Windows 使用 `~/.config/cad-modeling-standards/env_cache.json`。可通过 `CAD_STANDARDS_ENV_CACHE` 指定仓库外路径。缓存不可写时仍输出探测 JSON。用户显式指定的工具优先。Python 与 FreeCAD 或外部 CAD 独立运行，通过公共坐标、单位 mm 的 STEP/STL 文件交接。
+
 从本仓库根目录运行。检查 STL 需要 Python 和 NumPy。SciPy 可选，用于凸体精查。STEP 检查优先使用可选的 `build123d`，缺少时回退到 `cadquery`。两个后端都无法导入时，STEP 检查返回 REVIEW（退出码 2）。
 
 ```sh
