@@ -1,4 +1,5 @@
 """Generate disposable STL fixtures and exercise the real CLI from another cwd."""
+from importlib.util import find_spec
 from pathlib import Path
 import struct
 import subprocess
@@ -7,6 +8,7 @@ from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 CHECK = HERE.parent / "scripts" / "check.py"
+RENDER = HERE.parent / "scripts" / "render_views.py"
 
 
 def cube(x, side=10):
@@ -103,6 +105,28 @@ def main():
             "--material", "6061", "--corner", "2", "2")
         run(folder, ["base.stl"], 0, "PASS declared inner_R", "--process", "CNC",
             "--material", "6061", "--corner", "2.2", "2")
+        # Perturb one copy of a shared vertex across a rounding-grid boundary.
+        seam = cube(4.9e-6)
+        x, y, z = seam[0][0]
+        seam[0][0] = (x + 5e-7, y, z)
+        write(folder / "seam.stl", seam, binary=True)
+        run(folder, ["seam.stl"], 0, "topology_weld_mm=1e-05")
+        output = folder / "assembly_4view.png"
+        print("CASE render_views.py base.stl clear.stl --out", output.name)
+        proc = subprocess.run([sys.executable, "-B", str(RENDER), "base.stl", "clear.stl",
+                               "--out", output.name], cwd=folder, capture_output=True, text=True)
+        print(proc.stdout + proc.stderr, end="")
+        print("exit=", proc.returncode, sep="")
+        if find_spec("matplotlib") is None:
+            assert proc.returncode == 2 and "Matplotlib" in proc.stderr
+            assert not output.exists()
+        else:
+            assert proc.returncode == 0, proc.stderr
+            data = output.read_bytes()
+            assert len(data) > 24 and data.startswith(b"\x89PNG\r\n\x1a\n")
+            width, height = struct.unpack_from(">II", data, 16)
+            assert width >= 1000 and height >= 1000, (width, height)
+            print(f"PNG verified: {width}x{height}, {len(data)} bytes")
     assert not folder.exists()
     with TemporaryDirectory() as outside:
         outside = Path(outside)
@@ -110,7 +134,7 @@ def main():
         write(outside / "part.stl", cube(0))
         run(outside, ["part.stl"], 0, "RESULT PASS", cwd_relative=True)
     assert not outside.exists()
-    print("21/21 cases passed, temporary models removed")
+    print("23/23 cases passed, temporary models and PNG removed")
 
 
 if __name__ == "__main__":

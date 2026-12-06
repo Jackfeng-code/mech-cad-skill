@@ -1,6 +1,6 @@
 """Static, per-part checks in mm. NumPy required. SciPy and CadQuery optional."""
 import argparse
-from itertools import combinations
+from itertools import combinations, product
 from pathlib import Path
 import struct
 import sys
@@ -13,6 +13,7 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[1]
 EPS = 1e-6  # Numerical guard in mm, never a clearance allowance.
+STL_WELD_MM = 1e-5  # Edge topology only.
 MAX_TRIANGLE_PAIRS = 2_000_000
 PASS, FAIL, REVIEW = "PASS", "FAIL", "REVIEW"
 
@@ -71,6 +72,43 @@ def shell_count(edges, face_count):
     return count
 
 
+def resolve_input(path):
+    local = Path.cwd() / path
+    return local if path.is_absolute() or local.exists() else ROOT / path
+
+
+def weld_vertex_ids(vertices):
+    """Group nearby vertices by distance, including across grid boundaries."""
+    offsets = tuple(product((-1, 0, 1), repeat=3))
+    cells = np.floor((vertices - vertices.min(0)) / STL_WELD_MM)
+    buckets = {}
+    ids = np.empty(len(vertices), dtype=np.intp)
+    for i, (x, y, z) in enumerate(cells):
+        key = (int(x), int(y), int(z))
+        best, distance = i, STL_WELD_MM ** 2
+        for dx, dy, dz in offsets:
+            for candidate in buckets.get((key[0] + dx, key[1] + dy, key[2] + dz), ()):
+                delta = vertices[i] - vertices[candidate]
+                squared = np.dot(delta, delta)
+                if squared <= distance:
+                    best, distance = candidate, squared
+        ids[i] = best
+        if best == i:
+            buckets.setdefault(key, []).append(i)
+    return ids
+
+
+def paired_edges(ids):
+    edges = np.vstack([ids[:, [0, 1]], ids[:, [1, 2]], ids[:, [2, 0]]])
+    if np.any(edges[:, 0] == edges[:, 1]):
+        return None
+    undirected = np.sort(edges, axis=1)
+    _, counts = np.unique(undirected, axis=0, return_counts=True)
+    if np.any(counts != 2) or len(np.unique(edges, axis=0)) != len(edges):
+        return None
+    return undirected
+
+
 def mesh_info(tri, fdm):
     if not tri.size or not np.isfinite(tri).all():
         raise ValueError("empty or nonfinite mesh")
@@ -81,11 +119,13 @@ def mesh_info(tri, fdm):
     lengths = np.linalg.norm(normals, axis=1)
     if np.any(lengths <= 1e-12):
         raise ValueError("degenerate face")
-    edges = np.vstack([ids[:, [0, 1]], ids[:, [1, 2]], ids[:, [2, 0]]])
-    _, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
-    if np.any(counts != 2) or len(np.unique(edges, axis=0)) != len(edges):
+    edges = paired_edges(ids)
+    welded = edges is None
+    if welded:
+        edges = paired_edges(weld_vertex_ids(vertices)[ids])
+    if edges is None:
         raise ValueError("open, nonmanifold or inconsistently oriented edges")
-    shells = shell_count(np.sort(edges, axis=1), len(tri))
+    shells = shell_count(edges, len(tri))
     if shells != 1:
         raise ValueError(f"multiple disconnected shells={shells}")
     volume = np.einsum("ij,ij->", tri[:, 0] - lo, normals) / 6
@@ -99,6 +139,8 @@ def mesh_info(tri, fdm):
         convex = bool(np.all(normals @ (vertices - lo).T <= offsets[:, None] + 1e-9))
     planes = (normals, offsets) if convex else None
     summary = f"faces={len(tri)} edges=closed convex={'yes' if convex else 'unverified'}"
+    if welded:
+        summary += f" topology_weld_mm={STL_WELD_MM:g}"
     alert = False
     if fdm:
         off_bed = tri[:, :, 2].max(1) > lo[2] + EPS
@@ -309,10 +351,7 @@ def main():
     for i, path in enumerate(args.files, 1):
         label = f"{i}:{path.name}"
         try:
-            if not path.is_absolute():
-                local = Path.cwd() / path
-                path = local if local.exists() else ROOT / path
-            part = load(path, fdm)
+            part = load(resolve_input(path), fdm)
         except (ValueError, OSError) as exc:
             checked.add(f"geometry_for_{i}")
             if len(args.files) > 1:

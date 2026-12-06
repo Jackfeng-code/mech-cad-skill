@@ -45,9 +45,10 @@ ln -s "$(pwd -P)/skills/cad-modeling-standards" "$HOME/.agents/skills/"
 ```sh
 python skills/cad-modeling-standards/scripts/check.py body.stl cover.stl
 python skills/cad-modeling-standards/scripts/check.py bracket.stl --process FDM --material PETG --wall 1.6
+python skills/cad-modeling-standards/scripts/render_views.py body.stl cover.stl --out assembly_4view.png
 python skills/cad-modeling-standards/tests/selftest.py
 ```
 
-将示例 STL 文件名替换为实际导出的模型路径。每个文件包含一个零件，装配模型使用共同坐标和 mm。回归测试自动生成并清理模型。检查参数及退出码见[校验说明](skills/cad-modeling-standards/references/check.md)。
+将示例 STL 文件名替换为实际导出的模型路径。每个文件包含一个零件，装配模型使用共同坐标和 mm。四视图 PNG 用于人工验收，需要可选的 Matplotlib。回归测试自动生成并清理临时文件。检查参数及退出码见[校验说明](skills/cad-modeling-standards/references/check.md)。
 
 本项目采用 [MIT 协议](LICENSE)。
