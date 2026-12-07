@@ -38,6 +38,18 @@ def l_prism(dx=0, dy=0, dz=0, scale=1):
     return [[vertices[i] for i in face] for face in faces]
 
 
+def subdivide(faces, rounds):
+    def midpoint(a, b):
+        return tuple((x + y) / 2 for x, y in zip(a, b))
+
+    for _ in range(rounds):
+        refined = []
+        for a, b, c in faces:
+            ab, bc, ca = midpoint(a, b), midpoint(b, c), midpoint(c, a)
+            refined.extend(((a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca)))
+        faces = refined
+    return faces
+
 
 def write(path, faces, binary=False):
     if binary:
@@ -67,11 +79,12 @@ def run(folder, names, code, token, *options, cwd_relative=False):
     if (proc.returncode != code or f"RESULT {status} " not in proc.stdout or token not in proc.stdout
             or " checked=" not in proc.stdout or " unchecked=" not in proc.stdout):
         raise AssertionError((token, proc.stdout, proc.stderr))
+    return proc.stdout
 
 
 def step_cases(folder):
     if find_spec("build123d") is None:
-        print("SKIP 3 STEP cases: build123d unavailable")
+        print("SKIP 4 STEP cases: build123d unavailable")
         return 0
     from build123d import Solid, export_step
 
@@ -86,7 +99,9 @@ def step_cases(folder):
     run(folder, ["step-base.step", "step-hit.step"], 1, "STEP interference volume_mm3=0.5")
     run(folder, ["step-base.step", "step-clear.step"], 0, "STEP separated minimum_distance_mm=0.25")
     run(folder, ["step-base.step", "step-touch.step"], 2, "STEP contact or near contact minimum_distance_mm=0")
-    return 3
+    unsupported = run(folder, ["step-base.step"], 2, "wall measurement only supports STL", "--measure-wall")
+    assert "measured_min_wall_mm=" not in unsupported
+    return 4
 
 
 def detection_cases(folder):
@@ -270,6 +285,11 @@ def main():
         folder = Path(temp)
         for name, x in (("base", 0), ("hit", 8), ("clear", 12), ("touch", 10)):
             write(folder / (name + ".stl"), cube(x), binary=name != "base")
+        named_stl = (folder / "base.stl").read_text(encoding="ascii").replace("solid part", "solid 电机底座")
+        for encoding in ("utf-8-sig", "gbk"):
+            name = f"named-{encoding}.stl"
+            (folder / name).write_bytes(named_stl.encode(encoding))
+            run(folder, [name], 0, "faces=12 edges=closed")
         write(folder / "open.stl", cube(0)[:-1])
         p = [(0, 0, 0), (10, 0, 0), (0, 10, 0), (0, 0, 10)]
         faces = [[p[i] for i in f] for f in [(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)]]
@@ -302,6 +322,29 @@ def main():
         run(folder, ["l.stl", "l-inside.stl"], 1, "surface sample inside other solid")
         run(folder, ["l.stl", "l-touch.stl"], 2, "near contact")
         run(folder, ["l.stl", "l.stl"], 1, "common interior sample")
+        thick = run(folder, ["base.stl"], 0, "measured_min_wall_mm=10 at_mm=",
+                    "--measure-wall", "--process", "FDM", "--material", "PLA")
+        result = next(line for line in thick.splitlines() if line.startswith("RESULT "))
+        assert "wall_extraction" in result.split(" checked=")[1].split(" unchecked=")[0].split(",")
+        run(folder, ["l.stl"], 1, "measured_min_wall_mm=1 at_mm=",
+            "--measure-wall", "--process", "FDM", "--material", "PLA")
+        run(folder, ["tetra.stl"], 2, "wall measurement found no opposing parallel wall", "--measure-wall")
+        invalid = run(folder, ["open.stl"], 1, "open, nonmanifold", "--measure-wall")
+        assert "measured_min_wall_mm=" not in invalid
+        dual = run(folder, ["base.stl"], 1, "declared_wall_mm=10.5",
+                   "--measure-wall", "--process", "FDM", "--material", "PLA", "--loaded", "--wall", "10.5")
+        assert "declared wall=10.5 minimum=1.6" in dual and "FDM_minimum_mm=1.6" in dual
+        run(folder, ["base.stl"], 0, "declared_wall_mm=10", "--measure-wall", "--wall", "10")
+        dense = subdivide(l_prism(), rounds=4)
+        small_clear = subdivide(l_prism(1.4, 1.4, scale=0.4), rounds=3)
+        small_hit = subdivide(l_prism(0.93, 1.07, 0.43, scale=0.12), rounds=3)
+        # Both fixture pairs would exceed the budget even with a full-mesh product.
+        assert len(dense) * min(len(small_clear), len(small_hit)) > 2_000_000
+        write(folder / "dense-l.stl", dense, binary=True)
+        write(folder / "dense-clear.stl", small_clear, binary=True)
+        write(folder / "dense-hit.stl", small_hit, binary=True)
+        run(folder, ["dense-l.stl", "dense-clear.stl"], 0, "narrow phase clear")
+        run(folder, ["dense-l.stl", "dense-hit.stl"], 1, "transverse triangle crossing")
         run(folder, ["l.stl", "l-clear.stl"], 0, "local min_Z", "--process", "FDM", "--material", "PLA")
         run(folder, ["base.stl"], 2, "REVIEW declared inner_R", "--process", "CNC",
             "--material", "6061", "--corner", "2", "2")
@@ -313,23 +356,46 @@ def main():
         seam[0][0] = (x + 5e-7, y, z)
         write(folder / "seam.stl", seam, binary=True)
         run(folder, ["seam.stl"], 0, "topology_weld_mm=1e-05")
-        passed = 23 + step_cases(folder)
-        output = folder / "assembly_4view.png"
-        print("CASE render_views.py base.stl clear.stl --out", output.name)
-        proc = subprocess.run([sys.executable, "-B", str(RENDER), "base.stl", "clear.stl",
-                               "--out", output.name], cwd=folder, capture_output=True, text=True)
-        print(proc.stdout + proc.stderr, end="")
-        print("exit=", proc.returncode, sep="")
-        if find_spec("matplotlib") is None:
-            assert proc.returncode == 2 and "Matplotlib" in proc.stderr
-            assert not output.exists()
-        else:
-            assert proc.returncode == 0, proc.stderr
-            data = output.read_bytes()
-            assert len(data) > 24 and data.startswith(b"\x89PNG\r\n\x1a\n")
-            width, height = struct.unpack_from(">II", data, 16)
-            assert width >= 1000 and height >= 1000, (width, height)
-            print(f"PNG verified: {width}x{height}, {len(data)} bytes")
+        passed = 36 + step_cases(folder)
+        for relative, options in (("assembly_4view.png", ()), ("nested/views/out.png", ()),
+                                  ("assembly_section_y.png", ("--section", "y=5"))):
+            output = folder / relative
+            if "/" in relative:
+                assert not output.parent.exists()
+            print("CASE render_views.py base.stl clear.stl --out", relative, *options)
+            if options:
+                import numpy as np
+
+                spec = spec_from_file_location("render_views", RENDER)
+                renderer = module_from_spec(spec)
+                spec.loader.exec_module(renderer)
+                faces = np.array(cube(0), dtype=float)
+                owners = np.full(len(faces), 7)
+                clipped, clipped_owners = renderer.clip_triangles(faces, owners, 1, 5, False)
+                assert len(clipped) == 14 and np.all(clipped[:, :, 1] >= 5 - 1e-9)
+                assert np.any(clipped[:, :, 1] == 5) and np.all(clipped_owners == 7)
+                print("PASS section vertices satisfy y >= 5")
+            proc = subprocess.run([sys.executable, "-B", str(RENDER), "base.stl", "clear.stl",
+                                   "--out", relative, *options], cwd=folder, capture_output=True, text=True)
+            print(proc.stdout + proc.stderr, end="")
+            print("exit=", proc.returncode, sep="")
+            if find_spec("matplotlib") is None:
+                assert proc.returncode == 2 and "Matplotlib" in proc.stderr
+                assert not output.exists()
+            else:
+                assert proc.returncode == 0, proc.stderr
+                data = output.read_bytes()
+                assert len(data) > 24 and data.startswith(b"\x89PNG\r\n\x1a\n")
+                width, height = struct.unpack_from(">II", data, 16)
+                assert width >= 1000 and height >= 1000, (width, height)
+                print(f"PNG verified: {width}x{height}, {len(data)} bytes")
+        print("CASE render_views.py invalid section")
+        invalid = subprocess.run([sys.executable, "-B", str(RENDER), "base.stl",
+                                  "--out", "invalid.png", "--section", "q=5"],
+                                 cwd=folder, capture_output=True, text=True)
+        assert invalid.returncode == 2 and "expected AXIS=VALUE" in invalid.stderr
+        assert not (folder / "invalid.png").exists()
+        print("PASS invalid section rejected, exit=2")
     assert not folder.exists()
     with TemporaryDirectory() as outside:
         outside = Path(outside)

@@ -1,24 +1,33 @@
 ---
 name: cad-modeling-standards
-description: 设计、修改或审查可制造的机械零件与装配体时使用，涵盖参数化建模、GB/T 标准件、FDM 和 CNC 工艺、装配配合及 STEP/STL 自检。不适用于纯视觉渲染/游戏美术建模。
+description: >-
+  设计、修改或审查可制造的机械零件与装配体时使用，涵盖参数化建模、GB/T 标准件、FDM 和 CNC 工艺、装配配合及 STEP/STL 自检。不适用于纯视觉渲染或游戏美术建模。
+  Triggers include manufacturable 3D CAD with build123d, CadQuery or FreeCAD, FDM/CNC DFM, GB/T & metric fasteners, STEP/STL interference & wall-thickness check, and 4-view section.
 ---
 
-# 三维建模工程规范 v1.3
+# 三维建模工程规范 v1.5
 
 ## 开工条件
 
-- 实际建模、校验或出图前，从 Skill 根目录运行 `python scripts/detect_env.py` 读取本机工具链缓存。记录的程序路径失效会自动重扫，安装新工具后用 `--refresh`。
-- 若返回非空 `diagnostics`，先向用户简述探测范围、原因和可用登记命令。探测不到的工具仍可能装在自定义目录。
-- 用户显式指定的建模或出图引擎优先。`recommended_pipeline` 仅在用户未指定时作为默认建议。若探测未找到指定工具，先用 `--refresh` 复核并告知用户，再共同确定后续工具。
+- 同一会话仅在首次开工时运行一次 `python "<skill_root>/scripts/detect_env.py"`。沿用结果，只有中途安装或登记新工具、已记录工具调用失败时才刷新。遇 `diagnostics` 时说明探测范围与登记方式，详见[工具链探测](references/check.md#工具链探测)。
+- 用户显式指定的建模或出图引擎优先。`recommended_pipeline` 仅在用户未指定时作为默认建议。若首次探测未找到指定工具，告知用户探测范围与登记方式。
 - 使用 Python CAD 建模或校验 STEP 时，若探测返回 `python_env.cad_executable`，直接以该解释器启动独立进程执行建模脚本或 `scripts/check.py`。
-- Python 建模及校验与 FreeCAD 或其他外部 CAD 分别在独立进程调用，仅通过公共坐标、单位 mm 的 STEP/STL 文件交接。禁止将 FreeCAD 内置 Python 加入系统 `PYTHONPATH`。缓存说明见 [工具链探测](references/check.md#工具链探测)。
+- Python 建模及校验与 FreeCAD 或其他外部 CAD 分别在独立进程调用，仅通过公共坐标、单位 mm 的 STEP/STL 文件交接。禁止将 FreeCAD 内置 Python 加入系统 `PYTHONPATH`。
 
 建模前逐件声明 `目标工艺 | 材料及牌号 | 单位 mm | 右手系及基准 | 构建方向或装夹方向 | 载荷与运动 | 配合目标`。优先沿用已知条件。缺工艺或材料时，先询问并暂停实体定型，可先列参数和风险。用户授权默认时用 FDM + PLA，PETG 单独标定。打印默认沿 +Z 逐层构建，记录装配到打印的变换。
 
 - FDM 读 [打印规则](references/fdm.md)，SLA/SLS 只用其中的差异速查。
 - CNC 读 [加工规则](references/cnc.md) 和 [GB/T 1800.2](references/gbt-1800-2.md)。切换时清零打印补偿，按功能重选公差带、刀具和装夹，再生成并复检所有关联件。混合装配逐界面核算两侧极限。
 
+### 2D 工程图或草图
+
+- 默认按 GB/T 第一视角解读，图面注明第三视角时从其标注。先输出主基准、外包络、关键孔／槽／螺纹与公差及存疑标注的读图清单，核对尺寸链闭合后建模。
+- 按图复刻采用图面名义尺寸，工艺风险单独记录。仅当用户明确要求转工艺打样、改型或正向设计，才施加工艺补偿并逐项列明改动。
+- 复杂腔体或剖面复刻件须用 `scripts/render_views.py --section` 输出与原图同视角的剖视图，按图面方向和剖面位置逐项复核凸台、筋、孔槽等特征后交付。
+
 ## 从接口到实体
+
+涉及骨架派生、布尔失效、特征树或复杂机构时，按需查阅[建模实操范式](references/modeling-patterns.md)。
 
 1. 先建独立组件、装配坐标和自由度。由主基准面 A、中心轴 B 和定向特征 C 派生孔阵列、止口与配合面。例 `x_i = x_B + (i - (n-1)/2) * pitch`。
 2. 优先选现成 GB/T 件。能采购紧固、旋转或滑动导向、定位件时，禁止自造塑料螺纹或非标转轴。按载荷选型后尽量统一 M2/M2.5/M3/M4/M5 等直径、工具与长度档。
@@ -61,9 +70,21 @@ FDM 数值为 PLA/PETG、0.4 喷嘴、0.4 线宽、0.2 层高的试样起点。�
 
 ## 自检 Checklist
 
+### 快速打样（默认）
+
+明确工艺与材料并按基准建模，再实跑 `check.py` 和四视图验收。FDM 关键件可加 `--measure-wall`。给出改动、实测结果和待复核项，免写完整六列表。
+
+### 正式交付
+
+正式交付、外发加工或用户要求完整评审时，执行全套 DFA 审查，逐项追溯 `[待核验]`，按[六列表模板](references/check.md#命名与报告)记录证据和复测。
+
+### 共用验收
+
 - [ ] 记录逐件工艺、材料、基准、参数来源、规格和待核项。改变关键参数后重新生成并核对关联孔位。
 - [ ] 核对壁厚、悬空、层向或刀路、刀具半径和装夹，记录最薄处与对应阈值。
 - [ ] 复算极限配合，检查运动、工具包络及正反装配顺序。列出允许的接触和设计过盈。
-- [ ] 从模型目录调用 `check.py a.stl b.stl`。相对模型路径优先查当前目录，再查 Skill 根目录。按[校验说明](references/check.md)选择输入与参数。逐件导出并保留公共坐标。
-- [ ] 多件装配同步交付总装配体文件（建模引擎支持时，如 `assembly.step` 或 `.SLDASM`）。用逐件导出的公共坐标 STL 运行 `render_views.py`，输出装配四视图 PNG 供人工视觉验收。
-- [ ] 按“对象｜工况｜实测或推导值｜限值｜通过/失败/待复核｜修正与复测”报告。未运行、缺后端及未覆盖项明确列出，禁止用局部通过代替整机验收。
+- [ ] 从模型目录运行 `python "<skill_root>/scripts/check.py" a.stl b.stl`，将 `<skill_root>` 替换为当前 Skill 目录。STEP 校验按开工条件使用 `cad_executable`。相对模型路径优先查当前目录，再查 Skill 根目录。按[校验说明](references/check.md)选择输入与参数。逐件导出并保留公共坐标。
+- [ ] 多件装配同步交付总装配体文件（建模引擎支持时，如 `assembly.step` 或 `.SLDASM`）。用逐件导出的公共坐标 STL 运行 `python "<skill_root>/scripts/render_views.py" a.stl b.stl --out assembly_4view.png`，输出四视图供人工视觉验收。
+- [ ] 多件高面数装配已用 STEP 后端完成全量实体干涉精查时，STL 逐件检查闭合与适用的 FDM 悬空，并生成四视图，可省去整套 STL 两两窄相干涉。复杂腔体、螺纹啮合或嵌套配合可在渲染时加 `--section y=0`，另输出剖切四视图辅助验收。
+- [ ] 导出模型和视图使用 `snake_case`，交付清单、BOM 和报告列出英文文件名及中文功能名，细则见[命名与报告](references/check.md#命名与报告)。
+- [ ] 明确记录缺后端、未运行或未覆盖项。局部微调仍须实际复测受影响零件及所有关联配合界面，禁止用局部通过代替整机验收。

@@ -1,3 +1,13 @@
+CASE named-utf-8-sig.stl
+scope=static units=mm geometry-only
+PASS 1:named-utf-8-sig.stl faces=12 edges=closed convex=yes
+RESULT PASS checked=geometry_for_1 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=0
+CASE named-gbk.stl
+scope=static units=mm geometry-only
+PASS 1:named-gbk.stl faces=12 edges=closed convex=yes
+RESULT PASS checked=geometry_for_1 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=0
 CASE base.stl hit.stl
 scope=static units=mm geometry-only
 PASS 1:base.stl faces=12 edges=closed convex=yes
@@ -106,6 +116,57 @@ PASS 2:l.stl faces=20 edges=closed convex=unverified
 FAIL 1:l.stl <> 2:l.stl STL interference, common interior sample
 RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=1
+CASE base.stl --measure-wall --process FDM --material PLA
+scope=static units=mm FDM PLA
+PASS 1:base.stl faces=12 edges=closed convex=yes overhang_faces=0
+PASS 1:base.stl measured_min_wall_mm=10 at_mm=(3.33333, 6.66667, 0) FDM_minimum_mm=1.2
+RESULT PASS checked=geometry_for_1,overhang_for_1,wall_extraction unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access
+exit=0
+CASE l.stl --measure-wall --process FDM --material PLA
+scope=static units=mm FDM PLA
+PASS 1:l.stl faces=20 edges=closed convex=unverified overhang_faces=0
+FAIL 1:l.stl measured_min_wall_mm=1 at_mm=(2.66667, 0, 0.666667) FDM_minimum_mm=1.2
+RESULT FAIL checked=geometry_for_1,overhang_for_1,wall_extraction unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access
+exit=1
+CASE tetra.stl --measure-wall
+scope=static units=mm geometry-only
+PASS 1:tetra.stl faces=4 edges=closed convex=yes
+REVIEW 1:tetra.stl wall measurement found no opposing parallel wall
+RESULT REVIEW checked=geometry_for_1 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=2
+CASE open.stl --measure-wall
+scope=static units=mm geometry-only
+FAIL 1:open.stl open, nonmanifold or inconsistently oriented edges
+RESULT FAIL checked=geometry_for_1 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=1
+CASE base.stl --measure-wall --process FDM --material PLA --loaded --wall 10.5
+scope=static units=mm FDM PLA
+PASS declared wall=10.5 minimum=1.6
+PASS 1:base.stl faces=12 edges=closed convex=yes overhang_faces=0
+PASS 1:base.stl measured_min_wall_mm=10 at_mm=(3.33333, 6.66667, 0) FDM_minimum_mm=1.6
+FAIL 1:base.stl measured_min_wall_mm=10 at_mm=(3.33333, 6.66667, 0) declared_wall_mm=10.5
+RESULT FAIL checked=declared_wall,geometry_for_1,overhang_for_1,wall_extraction unchecked=declared_corner,declared_fit,mesh_self_intersection,motion,strength,tool_access
+exit=1
+CASE base.stl --measure-wall --wall 10
+scope=static units=mm geometry-only
+PASS 1:base.stl faces=12 edges=closed convex=yes
+PASS 1:base.stl measured_min_wall_mm=10 at_mm=(3.33333, 6.66667, 0) declared_wall_mm=10
+RESULT PASS checked=declared_wall,geometry_for_1,wall_extraction unchecked=declared_corner,declared_fit,mesh_self_intersection,motion,strength,tool_access
+exit=0
+CASE dense-l.stl dense-clear.stl
+scope=static units=mm geometry-only
+PASS 1:dense-l.stl faces=5120 edges=closed convex=unverified
+PASS 2:dense-clear.stl faces=1280 edges=closed convex=unverified
+PASS 1:dense-l.stl <> 2:dense-clear.stl STL separated, narrow phase clear
+RESULT PASS checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=0
+CASE dense-l.stl dense-hit.stl
+scope=static units=mm geometry-only
+PASS 1:dense-l.stl faces=5120 edges=closed convex=unverified
+PASS 2:dense-hit.stl faces=1280 edges=closed convex=unverified
+FAIL 1:dense-l.stl <> 2:dense-hit.stl STL interference, transverse triangle crossing
+RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=1
 CASE l.stl l-clear.stl --process FDM --material PLA
 NOTE FDM overhang uses each STL local min_Z as its own bed plane
 scope=static units=mm FDM PLA
@@ -131,11 +192,48 @@ scope=static units=mm geometry-only
 PASS 1:seam.stl faces=12 edges=closed convex=yes topology_weld_mm=1e-05
 RESULT PASS checked=geometry_for_1 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=0
-SKIP 3 STEP cases: build123d unavailable
+CASE step-base.step step-hit.step
+scope=static units=mm geometry-only
+PASS 1:step-base.step STEP valid
+PASS 2:step-hit.step STEP valid
+FAIL 1:step-base.step <> 2:step-hit.step STEP interference volume_mm3=0.5
+RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=1
+CASE step-base.step step-clear.step
+scope=static units=mm geometry-only
+PASS 1:step-base.step STEP valid
+PASS 2:step-clear.step STEP valid
+PASS 1:step-base.step <> 2:step-clear.step STEP separated minimum_distance_mm=0.25
+RESULT PASS checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=0
+CASE step-base.step step-touch.step
+scope=static units=mm geometry-only
+PASS 1:step-base.step STEP valid
+PASS 2:step-touch.step STEP valid
+REVIEW 1:step-base.step <> 2:step-touch.step STEP contact or near contact minimum_distance_mm=0
+RESULT REVIEW checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,pair_1_2_resolution,strength,tool_access,wall_extraction
+exit=2
+CASE step-base.step --measure-wall
+scope=static units=mm geometry-only
+REVIEW 1:step-base.step wall measurement only supports STL
+PASS 1:step-base.step STEP valid
+RESULT REVIEW checked=geometry_for_1 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+exit=2
 CASE render_views.py base.stl clear.stl --out assembly_4view.png
 PASS: wrote assembly_4view.png (2 part(s))
 exit=0
-PNG verified: 1760x1334, 61166 bytes
+PNG verified: 1760x1334, 78401 bytes
+CASE render_views.py base.stl clear.stl --out nested/views/out.png
+PASS: wrote out.png (2 part(s))
+exit=0
+PNG verified: 1760x1334, 78401 bytes
+CASE render_views.py base.stl clear.stl --out assembly_section_y.png --section y=5
+PASS section vertices satisfy y >= 5
+PASS: wrote assembly_section_y.png (2 part(s))
+exit=0
+PNG verified: 1760x1334, 89802 bytes
+CASE render_views.py invalid section
+PASS invalid section rejected, exit=2
 CASE part.stl
 scope=static units=mm geometry-only
 PASS 1:part.stl faces=12 edges=closed convex=yes
@@ -179,4 +277,4 @@ CASE detect_env bounded independent Python probes
 PASS
 CASE detect_env parent venv and FreeCAD Python exclusion
 PASS
-42/42 cases passed, temporary models, PNG and cache removed
+59/59 cases passed, temporary models, PNG and cache removed

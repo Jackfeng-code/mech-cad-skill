@@ -1,27 +1,34 @@
-# 三维建模工程规范
+**English** | [简体中文](README_CN.md)
 
-`cad-modeling-standards` 是一个建模引擎无关的 Agent Skill，用于机械零件与装配体的设计和审查。标准件与机加工配合优先采用 GB/T，尺寸单位为 mm，使用右手坐标系，打印默认沿 +Z 逐层构建。规范涵盖 FDM、CNC、装配定位、工艺补偿和导出模型的静态检查。
+# CAD Modeling Standards
 
-> **工程免责声明 · `[待核验]`**
->
-> 带此标记的数值仅供设计初选。出图或采购前，必须核对现行 GB/T 正式原文、表号、适用范围和极限尺寸，并记录查证依据。脚本结果仅覆盖报告所列检查项。
+An engine-agnostic [Agent Skill](https://agentskills.io/specification) for designing custom mechanical parts from scratch and reviewing 3D reproductions of 2D engineering drawings. It helps AI-generated designs go from CAD to parts you can print, machine, and fit together on the first assembly.
 
-## 目录
+- **GB/T and metric** with standard fasteners, mm, right-handed coordinates, and +Z as the default print direction.
+- **Deterministic geometry checks** for STEP/STL interference, plus ray-cast wall-thickness sampling on closed, single-shell STL parts.
+- **Headless visual QA** with four-view PNGs and plane-clipped views via `--section`.
 
-```text
-skills/cad-modeling-standards/
-├── SKILL.md           Skill 入口
-├── agents/            Codex 展示与调用配置
-├── references/        工艺规范、标准件表和校验说明
-├── scripts/check.py   静态几何及工艺约束检查
-└── tests/             回归脚本和验收日志
-```
+## When to use
 
-## 安装
+Use the Skill to design a custom bracket, housing, or fixture, check FDM/CNC manufacturability, review interfaces and tool access, or compare key features against a drawing before delivery. [Modeling patterns](skills/cad-modeling-standards/references/modeling-patterns.md) covers datum-driven layouts, robust Boolean operations, and feature order.
 
-在 Codex 中，可将整个 `skills/cad-modeling-standards` 目录复制到用户级 `~/.agents/skills/`，或目标项目的 `.agents/skills/`。以下命令在本仓库根目录运行，将 Skill 链接到用户级路径。
+| Tool | How it fits |
+| --- | --- |
+| build123d or CadQuery | Build and export parametric parts. Use the detected CAD Python for STEP checks. |
+| FreeCAD or another CAD engine | Run independently and exchange STEP/STL files in mm and common assembly coordinates. Keep FreeCAD's bundled Python out of the shared `PYTHONPATH`. |
 
-**Windows PowerShell**
+### Limits
+
+- Complex castings with multiple section views still need manual review in CAD. Section PNGs support visual inspection, with open cut surfaces. Automatic 2D drawing generation and FEA strength analysis are outside v1.5.0.
+- STEP checks require an available backend. STL interference checks are subject to geometry and candidate-pair limits. Ray casting reports the thinnest sampled span between roughly opposing faces and may miss narrow regions.
+- **All GB/T reference tables carry `[待核验]` (verification pending).** Check against the official standard before issuing drawings or purchasing parts.
+
+## Install
+
+Copy the complete `skills/cad-modeling-standards` folder into `~/.agents/skills/` for Codex user scope or `.agents/skills/` in the target project. From the repository root, you can also link the folder using either command below. Check any existing same-name entry before creating a link.
+
+<details>
+<summary>Windows PowerShell · directory junction</summary>
 
 ```powershell
 $skillRoot = Join-Path $HOME '.agents/skills'
@@ -29,38 +36,104 @@ New-Item -ItemType Directory -Force -Path $skillRoot | Out-Null
 New-Item -ItemType Junction -Path (Join-Path $skillRoot 'cad-modeling-standards') -Target (Resolve-Path './skills/cad-modeling-standards').Path
 ```
 
-**macOS / Linux**
+</details>
+
+<details>
+<summary>macOS / Linux · symbolic link</summary>
 
 ```sh
 mkdir -p "$HOME/.agents/skills"
 ln -s "$(pwd -P)/skills/cad-modeling-standards" "$HOME/.agents/skills/"
 ```
 
-已有同名目录时先核对其指向，以免重复安装。安装后可在 Codex 中输入 `$cad-modeling-standards`。其他兼容客户端按各自的导入流程选择完整 Skill 文件夹，或复制到该客户端的技能目录。相关文档见 [Codex 技能目录](https://developers.openai.com/api/reference/cli)和 [Agent Skills 规范](https://agentskills.io/specification)。
+</details>
 
-## 快速运行
+In Codex, invoke `$cad-modeling-standards`. For another compatible client, use its Skill import location. See the [Codex skill directory guide](https://developers.openai.com/api/reference/cli).
 
-从仓库根目录探测本机工具链。默认首次扫描并写用户级缓存，后续优先读缓存。安装新工具后用 `--refresh`，只扫描用 `--no-cache`。
+## Quick commands
+
+Run from the repository root with your exported files. STL checks need Python and NumPy. Matplotlib is required for PNG rendering, SciPy is optional, and STEP checks use build123d or CadQuery. Run the STEP command with the `cad_executable` reported by the detector when it identifies a separate CAD environment.
 
 ```sh
-python skills/cad-modeling-standards/scripts/detect_env.py
-python skills/cad-modeling-standards/scripts/detect_env.py --refresh
 python skills/cad-modeling-standards/scripts/detect_env.py --no-cache
-```
-
-缓存位于仓库外。Windows 使用 `%LOCALAPPDATA%/cad-modeling-standards/env_cache.json`，macOS、Linux 及缺少该变量的 Windows 使用 `~/.config/cad-modeling-standards/env_cache.json`。可通过 `CAD_STANDARDS_ENV_CACHE` 指定仓库外路径。缓存不可写时仍输出探测 JSON。用户显式指定的工具优先。Python 与 FreeCAD 或外部 CAD 独立运行，通过公共坐标、单位 mm 的 STEP/STL 文件交接。
-
-便携包和自定义环境可通过 `CAD_STANDARDS_SEARCH_DIRS` 指定搜索目录，使用系统路径分隔符。持久登记使用 `--add-dir DIR`、`--set-python PATH` 或 `--set-tool freecadcmd=PATH`（也支持 `openscad=PATH`）。结果中的 `diagnostics` 给出未发现工具或缓存不可写的原因和下一步命令。示例见[工具链探测](skills/cad-modeling-standards/references/check.md#工具链探测)。
-
-从本仓库根目录运行。检查 STL 需要 Python 和 NumPy。SciPy 可选，用于凸体精查。STEP 检查优先使用可选的 `build123d`，缺少时回退到 `cadquery`。两个后端都无法导入时，STEP 检查返回 REVIEW（退出码 2）。
-
-```sh
-python skills/cad-modeling-standards/scripts/check.py body.stl cover.stl
-python skills/cad-modeling-standards/scripts/check.py bracket.stl --process FDM --material PETG --wall 1.6
-python skills/cad-modeling-standards/scripts/render_views.py body.stl cover.stl --out assembly_4view.png
+python skills/cad-modeling-standards/scripts/check.py bracket.stl --measure-wall --process FDM --material PETG
+python skills/cad-modeling-standards/scripts/check.py body.step cover.step
+python skills/cad-modeling-standards/scripts/render_views.py body.stl cover.stl --out out/assembly_4view.png
+python skills/cad-modeling-standards/scripts/render_views.py body.stl cover.stl --section y=0 --out out/assembly_section_y.png
 python skills/cad-modeling-standards/tests/selftest.py
 ```
 
-将示例 STL 文件名替换为实际导出的模型路径。每个文件包含一个零件，装配模型使用共同坐标和 mm。四视图 PNG 用于人工验收，需要可选的 Matplotlib。回归测试自动生成并清理临时文件，安装 `build123d` 后也会测试 STEP 干涉、分离和接触。检查参数及退出码见[校验说明](skills/cad-modeling-standards/references/check.md)。
+The detector can reuse a user-level cache when called without `--no-cache`. For registration options, status meanings, and delivery checks, see the [command reference](skills/cad-modeling-standards/references/check.md). The accepted v1.5.0 run passed **59/59 cases** in a standalone CAD Python, including the three STEP interference, separation, and contact cases. [Self-test log](skills/cad-modeling-standards/tests/selftest.log)
 
-本项目采用 [MIT 协议](LICENSE)。
+## View gallery
+
+Preview slots for future renders.
+
+<!-- Replace with live Markdown images after adding the corresponding files:
+![Rotary assembly four-view render](docs/assets/rotary_4view.png)
+![Gate valve section render](docs/assets/gate_valve_section.png)
+-->
+
+| Planned preview | Asset to add |
+| --- | --- |
+| Rotary assembly in four views | `docs/assets/rotary_4view.png` |
+| Gate valve section | `docs/assets/gate_valve_section.png` |
+
+## Repository layout
+
+<details>
+<summary>Complete directory tree</summary>
+
+```text
+.
+├── .gitignore
+├── LICENSE
+├── README.md
+├── README_CN.md
+└── skills/cad-modeling-standards/
+    ├── SKILL.md
+    ├── agents/
+    │   └── openai.yaml
+    ├── references/
+    │   ├── check.md
+    │   ├── cnc.md
+    │   ├── fdm.md
+    │   ├── features.md
+    │   ├── inserts.md
+    │   ├── modeling-patterns.md
+    │   ├── gbt-70-1.md
+    │   ├── gbt-70-2.md
+    │   ├── gbt-70-3.md
+    │   ├── gbt-97-1.md
+    │   ├── gbt-119-1.md
+    │   ├── gbt-119-2.md
+    │   ├── gbt-152-2.md
+    │   ├── gbt-152-3.md
+    │   ├── gbt-1800-2.md
+    │   ├── gbt-276.md
+    │   ├── gbt-5277.md
+    │   └── gbt-6170.md
+    ├── scripts/
+    │   ├── detect_env.py
+    │   ├── check.py
+    │   └── render_views.py
+    └── tests/
+        ├── selftest.py
+        └── selftest.log
+```
+
+</details>
+
+## Roadmap
+
+**v1.5.0 complete** — Quick prototyping and formal delivery modes, drawing reconstruction QA, modeling patterns, STEP/STL interference checks, sampled STL wall thickness, and headless four-view and section rendering.
+
+**Planned**
+
+- `check_motion.py` for standardized motion swept-volume checks.
+- Machine-readable GB/T JSON and envelope models for commonly purchased electromechanical components.
+- Automated 3D-to-2D engineering drawings with FreeCAD TechDraw.
+- Headless slicer CLI verification and printer calibration profiles.
+- Lightweight FEA and `MechAgent-Bench`.
+
+[MIT License](LICENSE)

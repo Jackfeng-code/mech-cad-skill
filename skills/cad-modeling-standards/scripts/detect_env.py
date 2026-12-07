@@ -21,7 +21,7 @@ SEARCH_ENV = "CAD_STANDARDS_SEARCH_DIRS"
 PACKAGES = ("numpy", "scipy", "matplotlib", "build123d", "cadquery")
 CAD_BACKENDS = ("build123d", "cadquery")
 MAX_PYTHON_PROBES = 12
-DISCOVERY_SECONDS = 2.0
+DISCOVERY_SECONDS = 4.0
 DRIVE_SKIP = frozenset(("windows", "users", "programdata", "$recycle.bin",
                         "system volume information", "recovery", "perflogs", "msocache"))
 TOOLS = ("freecadcmd", "openscad", "solidworks")

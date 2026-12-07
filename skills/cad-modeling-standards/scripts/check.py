@@ -15,6 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 EPS = 1e-6  # Numerical guard in mm, never a clearance allowance.
 STL_WELD_MM = 1e-5  # Edge topology only.
 MAX_TRIANGLE_PAIRS = 2_000_000
+MAX_WALL_FACES = 50_000
+MAX_WALL_SAMPLES = 600
+WALL_RAY_OFFSET = 1e-4  # mm, added back to each measured ray distance
 PASS, FAIL, REVIEW = "PASS", "FAIL", "REVIEW"
 
 
@@ -25,7 +28,7 @@ def read_stl(path):
         if len(data) == 84 + 50 * count:
             dtype = np.dtype([("n", "<3f4"), ("v", "<f4", (3, 3)), ("a", "<u2")])
             return np.frombuffer(data, dtype, count, 84)["v"].astype(float)
-    lines = iter(line.strip().split() for line in data.decode("ascii").lower().splitlines()
+    lines = iter(line.strip().split() for line in data.decode("utf-8-sig", errors="replace").lower().splitlines()
                  if line.strip())
     faces = []
     if next(lines, [""])[0] != "solid":
@@ -230,18 +233,28 @@ def inside_mesh(point, faces, normals, low, high):
 def mesh_pair(a, b):
     ta, va, na = a[5]
     tb, vb, nb = b[5]
-    if (len(ta) + len(tb)) ** 2 > 4 * MAX_TRIANGLE_PAIRS:
-        return REVIEW, "STL narrow phase skipped, triangle pair limit exceeded"
+    overlap_low = np.maximum(a[0], b[0]) - EPS
+    overlap_high = np.minimum(a[1], b[1]) + EPS
     loa, hia = ta.min(1), ta.max(1)
     lob, hib = tb.min(1), tb.max(1)
+    mask_a = np.all((hia >= overlap_low) & (loa <= overlap_high), axis=1)
+    mask_b = np.all((hib >= overlap_low) & (lob <= overlap_high), axis=1)
+    sub_ta, sub_tb = ta[mask_a], tb[mask_b]
+    if len(sub_ta) * len(sub_tb) > MAX_TRIANGLE_PAIRS:
+        return REVIEW, "STL narrow phase skipped, triangle pair limit exceeded"
+    sub_na, sub_nb = na[mask_a], nb[mask_b]
+    sub_loa, sub_hia = loa[mask_a], hia[mask_a]
+    sub_lob, sub_hib = lob[mask_b], hib[mask_b]
     contact = False
-    for i, face in enumerate(ta):
-        candidates = np.flatnonzero(np.all((hia[i] >= lob - EPS) & (hib >= loa[i] - EPS), axis=1))
+    for i, face in enumerate(sub_ta):
+        candidates = np.flatnonzero(np.all(
+            (sub_hia[i] >= sub_lob - EPS) & (sub_hib >= sub_loa[i] - EPS), axis=1))
         for j in candidates:
-            touching, crossing = triangles_touch(face, tb[j], na[i], nb[j])
+            touching, crossing = triangles_touch(face, sub_tb[j], sub_na[i], sub_nb[j])
             if crossing:
                 return FAIL, "STL interference, transverse triangle crossing"
             contact |= touching
+    # Point containment uses solid angles and requires the full closed meshes.
     for points, target, normals, low, high in (
         (np.vstack((va, ta.mean(1))), tb, nb, lob, hib),
         (np.vstack((vb, tb.mean(1))), ta, na, loa, hia),
@@ -253,10 +266,11 @@ def mesh_pair(a, b):
     if contact:
         # Coincident outward facets facing the same way bound a shared interior.
         # A witness must be strictly inside both solids, including its source.
-        for source, normals, low, high, target, other, other_low, other_high in (
-            (ta, na, loa, hia, tb, nb, lob, hib), (tb, nb, lob, hib, ta, na, loa, hia),
+        for faces, face_normals, source, normals, low, high, target, other, other_low, other_high in (
+            (sub_ta, sub_na, ta, na, loa, hia, tb, nb, lob, hib),
+            (sub_tb, sub_nb, tb, nb, lob, hib, ta, na, loa, hia),
         ):
-            for point in source.mean(1) - 8 * EPS * normals:
+            for point in faces.mean(1) - 8 * EPS * face_normals:
                 if (inside_mesh(point, target, other, other_low, other_high)
                         and inside_mesh(point, source, normals, low, high)):
                     return FAIL, "STL interference, common interior sample"
@@ -327,6 +341,45 @@ def pair(a, b):
     return REVIEW, "convex contact or near contact"
 
 
+def measure_wall(faces, normals):
+    """Sample inward rays on a closed mesh and report the thinnest accepted span."""
+    count = len(faces)
+    samples = np.linspace(0, count - 1, min(count, MAX_WALL_SAMPLES), dtype=int)
+    points = faces[samples].mean(axis=1)
+    edge1 = faces[:, 1] - faces[:, 0]
+    edge2 = faces[:, 2] - faces[:, 0]
+    best, location = np.inf, None
+    for batch in range(0, len(samples), 8):
+        indices = samples[batch:batch + 8]
+        centroids = points[batch:batch + 8]
+        ray = -normals[indices]
+        origins = centroids + WALL_RAY_OFFSET * ray
+
+        # Batched Möller–Trumbore intersection, with memory bounded per batch.
+        p = np.cross(ray[:, None, :], edge2)
+        det = np.einsum("fj,bfj->bf", edge1, p)
+        valid_det = np.abs(det) > 1e-12
+        inverse = np.divide(1, det, out=np.zeros_like(det), where=valid_det)
+        delta = origins[:, None, :] - faces[:, 0]
+        u = np.einsum("bfj,bfj->bf", delta, p) * inverse
+        q = np.cross(delta, edge1)
+        v = np.einsum("bj,bfj->bf", ray, q) * inverse
+        distance = np.einsum("fj,bfj->bf", edge2, q) * inverse
+        hits = valid_det & (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9) & (distance > EPS)
+        hits[np.arange(len(indices)), indices] = False
+        distance[~hits] = np.inf
+        nearest = distance.min(axis=1)
+
+        # Qualify the first exit only. A farther parallel face may be across a void.
+        opposing = np.einsum("bj,fj->bf", normals[indices], normals) < -0.7
+        first = hits & (distance <= nearest[:, None] + EPS) & opposing
+        distances = np.min(distance, axis=1, where=first, initial=np.inf) + WALL_RAY_OFFSET
+        candidate = distances.argmin()
+        if distances[candidate] < best:
+            best, location = distances[candidate], centroids[candidate]
+    return (best, location) if location is not None else None
+
+
 def positive(value):
     number = float(value)
     if not np.isfinite(number) or number <= 0:
@@ -340,6 +393,7 @@ def main():
     parser.add_argument("--process", choices=["FDM", "CNC"])
     parser.add_argument("--material")
     parser.add_argument("--wall", type=positive, help="declared minimum wall in mm")
+    parser.add_argument("--measure-wall", action="store_true", help="sample STL wall thickness")
     parser.add_argument("--width", type=positive, help="extrusion line width in mm")
     parser.add_argument("--loaded", action="store_true")
     parser.add_argument("--z-tension", action="store_true")
@@ -349,10 +403,10 @@ def main():
     if bool(args.process) != bool(args.material and args.material.strip()):
         parser.error("specify process and material together")
     fdm = args.process == "FDM"
-    if (args.wall or args.width or args.loaded or args.z_tension) and not fdm:
+    if not fdm and (args.width or args.loaded or args.z_tension or (args.wall and not args.measure_wall)):
         parser.error("wall and layer options require FDM")
-    if args.loaded and not args.wall:
-        parser.error("--loaded requires --wall")
+    if args.loaded and not (args.wall or args.measure_wall):
+        parser.error("--loaded requires --wall or --measure-wall")
     if args.corner and (args.process != "CNC" or not np.isfinite(args.corner).all()
                         or args.corner[0] < 0 or args.corner[1] <= 0):
         parser.error("use CNC with nonnegative inner R and positive tool R")
@@ -372,10 +426,10 @@ def main():
         print(state, msg)
 
     print("scope=static units=mm", args.process or "geometry-only", *([args.material] if args.material else []))
-    if args.wall:
-        limit = (4 if args.loaded else 3) * (args.width or 0.4)
-        report(FAIL if args.wall + 1e-10 < limit else PASS,
-               f"declared wall={args.wall:g} minimum={limit:g}")
+    fdm_wall_limit = (4 if args.loaded else 3) * (args.width or 0.4) if fdm else None
+    if args.wall and fdm:
+        report(FAIL if args.wall + 1e-10 < fdm_wall_limit else PASS,
+               f"declared wall={args.wall:g} minimum={fdm_wall_limit:g}")
     if args.z_tension:
         report(REVIEW, "declared Z tension, check layer strength")
     if args.corner:
@@ -387,8 +441,11 @@ def main():
         report(FAIL if hole - shaft + 1e-10 < required else PASS,
                f"declared diametral_Cmin={hole-shaft:.6g} required={required:g}")
     parts = []
+    walls_measured = 0
     for i, path in enumerate(args.files, 1):
         label = f"{i}:{path.name}"
+        if args.measure_wall and path.suffix.lower() in (".step", ".stp"):
+            report(REVIEW, f"{label} wall measurement only supports STL")
         try:
             part = load(resolve_input(path), fdm)
         except (ValueError, OSError) as exc:
@@ -407,6 +464,28 @@ def main():
             if fdm:
                 (checked if part[5] is not None else unchecked).add(f"overhang_for_{i}")
             parts.append((label, part))
+            if args.measure_wall and part[5] is not None:
+                faces, _, normals = part[5]
+                if len(faces) > MAX_WALL_FACES:
+                    report(REVIEW, f"{label} wall measurement skipped: face budget {MAX_WALL_FACES} exceeded")
+                    continue
+                measurement = measure_wall(faces, normals)
+                if measurement is None:
+                    report(REVIEW, f"{label} wall measurement found no opposing parallel wall")
+                    continue
+                walls_measured += 1
+                thickness, point = measurement
+                xyz = ", ".join(f"{coordinate:.6g}" for coordinate in point)
+                detail = f"{label} measured_min_wall_mm={thickness:.6g} at_mm=({xyz})"
+                thresholds = [(name, limit) for name, limit in (
+                    ("FDM_minimum_mm", fdm_wall_limit), ("declared_wall_mm", args.wall)) if limit is not None]
+                if not thresholds:
+                    report(PASS, detail)
+                for name, limit in thresholds:
+                    report(FAIL if thickness < limit - EPS else PASS, f"{detail} {name}={limit:g}")
+    if args.measure_wall and walls_measured == len(args.files):
+        unchecked.remove("wall_extraction")
+        checked.add("wall_extraction")
     for (x, a), (y, b) in combinations(parts, 2):
         try:
             state, reason = pair(a, b)
