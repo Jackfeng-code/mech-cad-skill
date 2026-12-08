@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.7.0
+
+- Added an adaptive capability matrix for build123d, CadQuery, FreeCADCmd, OpenSCAD, SolidWorks, and Siemens NX / UG, with recommended workflows and STL-only fallback.
+- Added deterministic metric lookup through `data/standards.json` and `lookup_std.py`, including GB/T and DIN counterbore differences, supplier insert data, and limit fits.
+- Added `harness.py` as the unified CLI for discovery, standards lookup, static checks, motion checks, and rendering. Its `audit` command writes a combined JSON report and optional views.
+- Reworked `SKILL.md` as an English core with bilingual standards routing, process and datum requirements, and the unified audit workflow.
+- Added a lightweight `pyproject.toml` with `uv` extras for minimal STL QA, build123d, and CadQuery. Updated both READMEs and refreshed the self-test evidence.
+
 ## v1.6.0
 
 - Added per-pixel depth testing for STL faces and feature edges, plus PCB assembly and section previews.

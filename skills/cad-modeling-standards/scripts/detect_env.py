@@ -24,7 +24,9 @@ MAX_PYTHON_PROBES = 12
 DISCOVERY_SECONDS = 4.0
 DRIVE_SKIP = frozenset(("windows", "users", "programdata", "$recycle.bin",
                         "system volume information", "recovery", "perflogs", "msocache"))
-TOOLS = ("freecadcmd", "openscad", "solidworks")
+TOOLS = ("freecadcmd", "openscad", "solidworks", "nx")
+REGISTERABLE_TOOLS = ("freecadcmd", "openscad", "nx")
+NX_ENV = ("UGII_BASE_DIR", "UGII_ROOT_DIR")
 SKILL = Path(__file__).resolve().parents[1]
 CHECKOUT = SKILL.parent.parent if SKILL.parent.name == "skills" else SKILL
 HANDOFF_RULE = (
@@ -61,6 +63,8 @@ def read_cache(data, env_dirs):
         if type(data["schema_version"]) is not int or data["schema_version"] != SCHEMA_VERSION:
             return None
         if data["search_dirs_env"] != env_dirs or not isinstance(data["diagnostics"], list):
+            return None
+        if data.get("_nx_search_env") != nx_search_env():
             return None
         python = data["python_env"]
         if not isinstance(python["version"], str) or not isinstance(python["executable"], str):
@@ -360,6 +364,52 @@ def solidworks_registered():
         return False
 
 
+def nx_search_env():
+    return [os.environ.get(key, "").strip().strip('"') for key in NX_ENV]
+
+
+def nx_install_roots(records):
+    for value in nx_search_env():
+        if value:
+            yield user_path(value)
+    if os.name == "nt":
+        for key in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"):
+            if value := os.environ.get(key):
+                for vendor in ("Siemens", "Siemens Digital Industries Software", "UGS"):
+                    yield from shallow_glob(Path(value) / vendor, "NX*")
+    for row in records:
+        name = row.get("DisplayName", "").strip()
+        if re.match(r"(?:(?:Siemens(?: Digital Industries Software)?|UGS)\s+)?NX(?:$|\s*\d)",
+                    name, re.IGNORECASE):
+            yield from installed_directories(name, (row,))
+        elif "unigraphics" in name.casefold():
+            yield from installed_directories(name, (row,))
+
+
+def find_nx(records, roots, deadline):
+    names = ("run_journal.exe", "ugraf.exe") if os.name == "nt" else ("run_journal", "ugraf")
+    evidence = None
+    folders = chain(roots, (child for root in roots for child in shallow_glob(root, "NX*")),
+                    nx_install_roots(records),
+                    (Path(found).parent for name in names if (found := shutil.which(name))))
+    for folder in folders:
+        for directory in (folder, folder / "NXBIN", folder / "UGII",
+                          folder.parent / "NXBIN", folder.parent / "UGII"):
+            if monotonic() >= deadline:
+                return evidence
+            for index, name in enumerate(names):
+                candidate = directory / name
+                if file_exists(candidate) and (os.name == "nt" or os.access(candidate, os.X_OK)):
+                    if index == 0:
+                        return candidate.absolute()
+                    evidence = evidence or candidate.absolute()
+    return evidence
+
+
+def nx_journal(path):
+    return bool(path) and Path(path).stem.casefold() != "ugraf"
+
+
 def launcher_paths(output):
     for line in output.splitlines():
         match = re.search(r'(?:[A-Za-z]:[\\/]|\\\\)[^\r\n]+', line)
@@ -508,6 +558,16 @@ def scan(settings, env_dirs, registered_packages=None):
         tools[name] = {"installed": path is not None, "executable": str(path) if path else None,
                        "version": tool_version(path, timeout) if path else None}
     tools["solidworks"] = {"installed": solidworks_registered(), "executable": None, "version": None}
+    pinned_nx = settings["registered_tools"].get("nx")
+    nx = Path(pinned_nx) if pinned_nx and file_exists(Path(pinned_nx)) else None
+    if nx is None:
+        if pinned_nx:
+            diagnose(issues, "registered_tool_unavailable", "warning",
+                     "The registered nx executable was inaccessible. Automatic discovery was run.",
+                     "Reconnect it and run --refresh, or replace it with --set-tool nx=PATH.")
+        # Preserve the discovery budget and precedence of the original tools.
+        nx = find_nx(records, roots, monotonic() + DISCOVERY_SECONDS)
+    tools["nx"] = {"installed": nx is not None, "executable": str(nx) if nx else None, "version": None}
     pinned = settings["registered_python"]
     if pinned and registered_packages is None and file_exists(Path(pinned)) and not freecad_python(Path(pinned)):
         registered_packages = probe_registered_python(pinned)
@@ -556,6 +616,71 @@ def scan(settings, env_dirs, registered_packages=None):
     }
 
 
+def describe_workflow(data):
+    python = data["python_env"]
+    tools = data["external_tools"]
+    pipeline = data["recommended_pipeline"]
+    numpy = python["packages"]["numpy"]["installed"]
+    stl = ["stl_interference", "wall_thickness", "motion_sweep"] if numpy else []
+    render = bool(pipeline["views_render"])
+    step = bool(pipeline["step_check"])
+    matrix = {}
+    engines = {
+        "build123d": ("headless_python", True), "cadquery": ("headless_python", True),
+        "freecadcmd": ("headless_cli", True), "openscad": ("headless_cli", False),
+        "solidworks": ("macro_or_com", True), "nx": ("journal_cli", True),
+        "stl_only": ("none", False),
+    }
+    for engine, (mode, exports_step) in engines.items():
+        if engine in CAD_BACKENDS:
+            available = python["cad_packages"][engine]
+        elif engine == "stl_only":
+            available = numpy
+        else:
+            available = tools[engine]["installed"]
+        checks, notes = [], []
+        if not available:
+            notes.append("Engine or required dependency was not discovered.")
+        else:
+            checks.extend(stl)
+            if exports_step and step:
+                checks.append("step_interference")
+            if render:
+                checks.append("views_4view_section")
+        if not numpy:
+            notes.append("The launcher Python needs NumPy for STL checks.")
+        if not render:
+            notes.append("The launcher Python needs NumPy and Matplotlib for STL views.")
+        if exports_step and not step:
+            notes.append("STEP checks require standalone build123d or CadQuery with NumPy; export STL for mesh QA.")
+        if not exports_step:
+            notes.append("STL handoff uses tessellated geometry; STEP interference is unavailable.")
+        if engine == "nx" and available and not nx_journal(tools[engine]["executable"]):
+            mode = "none"
+            notes.append("ugraf proves installation only; locate run_journal to enable batch modeling.")
+        matrix[engine] = {"available": available, "modeling_mode": mode,
+                          "export_formats": ["step", "stl"] if exports_step else ["stl"],
+                          "supported_checks": checks, "degradation_notes": notes}
+
+    engine = next((name for name in (*CAD_BACKENDS, "freecadcmd", "nx", "solidworks", "openscad")
+                   if matrix[name]["available"] and matrix[name]["modeling_mode"] != "none"), "stl_only")
+    handoff = "step" if step and "step" in matrix[engine]["export_formats"] else "stl"
+    qa_python = python["cad_executable"] if handoff == "step" else python["executable"] if numpy else None
+    scripts = SKILL / "scripts"
+    workflow = {
+        "modeling": engine,
+        "handoff_format": handoff,
+        "qa_command": ([qa_python, str(scripts / "check.py"), "--json",
+                        f"part_a.{handoff}", f"part_b.{handoff}"] if qa_python else None),
+        "render_command": ([python["executable"], str(scripts / "render_views.py"), "part_a.stl",
+                            "part_b.stl", "--out", "assembly_4view.png"] if render else None),
+        "limitations": [*matrix[engine]["degradation_notes"],
+                        "Use one file per part in common mm coordinates; export STL companions for views.",
+                        "Motion sweeps are sampled. Verify unsampled positions, assembly access and strength separately."],
+    }
+    return {"capability_matrix": matrix, "recommended_workflow": workflow}
+
+
 def update_settings(args, parser, saved):
     def saved_paths(value):
         return recorded_paths(value) if isinstance(value, list) else []
@@ -563,7 +688,7 @@ def update_settings(args, parser, saved):
     directories = saved_paths(saved.get("extra_search_dirs"))
     python = saved_paths([saved.get("registered_python")])
     tools = saved.get("registered_tools")
-    tools = ({name: tools[name] for name in TOOLS[:2] if name in tools
+    tools = ({name: tools[name] for name in REGISTERABLE_TOOLS if name in tools
               and saved_paths([tools[name]])} if isinstance(tools, dict) else {})
     for value in args.add_dir:
         path = user_path(value)
@@ -585,8 +710,8 @@ def update_settings(args, parser, saved):
         python = [str(path)]
     for value in args.set_tool:
         name, separator, executable = value.partition("=")
-        if not separator or name not in TOOLS[:2] or not executable:
-            parser.error("--set-tool requires freecadcmd=PATH or openscad=PATH")
+        if not separator or name not in REGISTERABLE_TOOLS or not executable:
+            parser.error("--set-tool requires freecadcmd=PATH, openscad=PATH or nx=PATH")
         path = user_path(executable)
         if not file_exists(path):
             parser.error("--set-tool requires an existing executable file")
@@ -605,7 +730,7 @@ def main():
                         help="persist an additional shallow search directory")
     parser.add_argument("--set-python", metavar="PATH", help="persist and probe a CAD Python")
     parser.add_argument("--set-tool", action="append", default=[], metavar="NAME=PATH",
-                        help="persist a FreeCADCmd or OpenSCAD executable")
+                        help="persist a FreeCADCmd, OpenSCAD or NX executable")
     args = parser.parse_args()
     registering = bool(args.add_dir or args.set_python is not None or args.set_tool)
     if args.no_cache and registering:
@@ -629,11 +754,12 @@ def main():
     if not hit:
         settings, registered_packages = update_settings(args, parser, saved)
         data = scan(settings, env_dirs, registered_packages)
-        if not args.no_cache and (path is None or not write_cache(path, data)):
+        if not args.no_cache and (path is None or not write_cache(path, {**data, "_nx_search_env": nx_search_env()})):
             diagnose(data["diagnostics"], "cache_write_blocked", "warning",
                      "The user cache could not be written. Registrations from this run were not saved.",
                      "Run --refresh in a regular terminal to initialize the cache, then retry registration if needed.")
-    print(json.dumps({**data, "cache_hit": hit}, ensure_ascii=True, indent=2))
+    result = {key: value for key, value in data.items() if key != "_nx_search_env"}
+    print(json.dumps({**result, **describe_workflow(result), "cache_hit": hit}, ensure_ascii=True, indent=2))
     return 0
 
 

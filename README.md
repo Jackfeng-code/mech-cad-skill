@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/Jackfeng-code/mech-cad-skill/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Jackfeng-code/mech-cad-skill/actions/workflows/ci.yml)
 
-**Catch assembly clashes and thin walls in AI-generated parts before you print or machine them.** This [Agent Skill](https://agentskills.io/specification) checks STEP/STL assemblies for interference and samples wall thickness on closed, single-shell STL parts.
+**Catch assembly clashes and thin walls in AI-generated parts before you print or machine them.** This [Agent Skill](https://agentskills.io/specification) combines an adaptive CAD harness, deterministic standards lookup, and STEP/STL audits.
 
 ![PCB fit in three enclosure widths, showing interference, contact, and clearance](examples/pcb-fit/assets/pcb-fit.png)
 
@@ -31,10 +31,20 @@ The demo exits with code 0 when all three decisions match. Run it with `--step` 
 
 Use the Skill to design a custom bracket, housing, or fixture, check FDM/CNC manufacturability, review interfaces and tool access, or compare key features against a drawing before delivery. [Modeling patterns](skills/cad-modeling-standards/references/modeling-patterns.md) covers datum-driven layouts, robust Boolean operations, and feature order.
 
-| Tool | How it fits |
-| --- | --- |
-| build123d or CadQuery | Build and export parametric parts. Use the detected CAD Python for STEP checks. |
-| FreeCAD or another CAD engine | Run independently and exchange STEP/STL files in mm and common assembly coordinates. Keep FreeCAD's bundled Python out of the shared `PYTHONPATH`. |
+### Adaptive CAD toolchain
+
+`harness.py env` reports availability, modeling mode, export formats, supported checks and fallback notes in `capability_matrix`. `recommended_workflow` gives the engine, handoff format and QA and rendering commands for the current environment. The user's explicit engine choice takes priority. [CAD engine pipelines](skills/cad-modeling-standards/references/pipelines.md)
+
+| Engine | Modeling mode | Handoff formats |
+| --- | --- | --- |
+| build123d | Headless Python | STEP, STL |
+| CadQuery | Headless Python | STEP, STL |
+| FreeCADCmd | Headless CLI | STEP, STL |
+| OpenSCAD | Headless CLI | STL |
+| SolidWorks | VBA macro or COM | STEP, STL |
+| Siemens NX / UG | NX Open journal CLI via `run_journal` | STEP, STL |
+
+The STL-only fallback accepts existing meshes. Run external CAD and Python CAD in separate processes, using mm and common assembly coordinates at handoff. Keep FreeCAD's bundled Python out of `PYTHONPATH`. Use the detected `cad_executable` for STEP audits.
 
 ### Limits
 
@@ -78,23 +88,32 @@ ln -s "$(pwd -P)/skills/cad-modeling-standards" "$HOME/.agents/skills/"
 
 In Codex, invoke `$cad-modeling-standards`. For another compatible client, use its Skill import location. See the [Codex Skills guide](https://developers.openai.com/codex/skills).
 
-## Quick commands
+### Python environment with uv
 
-Run from the repository root with your exported files. STL checks need Python and NumPy. Matplotlib is required for PNG rendering, SciPy is optional, and STEP checks use build123d or CadQuery. Run the STEP command with the `cad_executable` reported by the detector when it identifies a separate CAD environment.
+From a repository checkout, use `uv` to create `.venv` with Python 3.12 and install the selected extra. STL checking and rendering need only NumPy and Matplotlib. The minimal extra runs without SciPy or OCCT. [uv installation](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```sh
-python skills/cad-modeling-standards/scripts/detect_env.py --no-cache
-python skills/cad-modeling-standards/scripts/check.py bracket.stl --measure-wall --process FDM --material PETG
-python skills/cad-modeling-standards/scripts/check.py body.step cover.step
-python skills/cad-modeling-standards/scripts/check_motion.py --fixed frame.stl --moving arm.stl --joint rotate --axis 0,0,1 --range 0,90 --steps 19
-python skills/cad-modeling-standards/scripts/render_views.py body.stl cover.stl --out out/assembly_4view.png
-python skills/cad-modeling-standards/scripts/render_views.py body.stl cover.stl --section y=0 --out out/assembly_section_y.png
-python skills/cad-modeling-standards/tests/selftest.py
+uv sync --python 3.12 --extra minimal
 ```
 
-Motion checks sample a single rotary or linear joint. Collisions between sampled poses can be missed. [Motion-check options and exit codes](skills/cad-modeling-standards/references/check.md#运动扫掠检查)
+For STEP checks, use `uv sync --python 3.12 --extra cad` for build123d or `uv sync --python 3.12 --extra cadquery` for CadQuery. Each includes SciPy. Direct `python` commands also work in an environment with the corresponding dependencies.
 
-The detector can reuse a user-level cache when called without `--no-cache`. For registration options, status meanings, and delivery checks, see the [command reference](skills/cad-modeling-standards/references/check.md). The accepted v1.5.0 run passed **59/59 cases** in a standalone CAD Python, including the three STEP interference, separation, and contact cases. [Self-test log](skills/cad-modeling-standards/tests/selftest.log)
+## Quick commands
+
+Run from the repository root after syncing the chosen extra. Replace the bundled PCB models with your own files in shared assembly coordinates as needed. `uv run --no-sync` uses the synced environment.
+
+```sh
+uv run --no-sync python skills/cad-modeling-standards/scripts/harness.py env
+uv run --no-sync python skills/cad-modeling-standards/scripts/harness.py std hole M3 --kind counterbore --std iso --json
+uv run --no-sync python skills/cad-modeling-standards/scripts/harness.py std fit 22 --hole H7 --shaft g6 --json
+uv run --no-sync python skills/cad-modeling-standards/scripts/harness.py audit examples/pcb-fit/models/clear.stl examples/pcb-fit/models/board.stl --out-dir out/pcb --section y=0
+```
+
+The audit writes `audit_report.json` with exit codes `0` (PASS), `1` (FAIL), and `2` (REVIEW). Add `--measure-wall` to sample STL walls. Pass `--motion-fixed`, `--motion-moving`, `--joint`, `--axis`, `--range`, and `--steps` to sample a rotary or linear joint. Check for collisions between samples separately. [Audit examples](skills/cad-modeling-standards/references/pipelines.md#downstream-checks-and-fallback) · [Motion options](skills/cad-modeling-standards/references/check.md#运动扫掠检查)
+
+`env` reuses a user-level cache. Use `env --refresh` when tools change and `env --help` for registration options. [Command reference](skills/cad-modeling-standards/references/check.md)
+
+The v1.7.0 local regression passed **86/86** cases in standalone CAD Python and **80/80** with the Python 3.12 minimal dependency profile used by GitHub Actions. The PCB demo passed in both environments, including `--step` in CAD Python. [Self-test log](skills/cad-modeling-standards/tests/selftest.log)
 
 ## PCB assembly views
 
@@ -119,6 +138,7 @@ The `y=0` section opens the enclosure at its center so the board and cavity edge
 ├── LICENSE
 ├── README.md
 ├── README_CN.md
+├── pyproject.toml
 ├── examples/pcb-fit/
 │   ├── demo.py
 │   ├── generate.py
@@ -133,6 +153,8 @@ The `y=0` section opens the enclosure at its center so the board and cavity edge
     ├── SKILL.md
     ├── agents/
     │   └── openai.yaml
+    ├── data/
+    │   └── standards.json
     ├── references/
     │   ├── check.md
     │   ├── cnc.md
@@ -140,6 +162,7 @@ The `y=0` section opens the enclosure at its center so the board and cavity edge
     │   ├── features.md
     │   ├── inserts.md
     │   ├── modeling-patterns.md
+    │   ├── pipelines.md
     │   ├── gbt-70-1.md
     │   ├── gbt-70-2.md
     │   ├── gbt-70-3.md
@@ -156,6 +179,8 @@ The `y=0` section opens the enclosure at its center so the board and cavity edge
     │   ├── detect_env.py
     │   ├── check.py
     │   ├── check_motion.py
+    │   ├── harness.py
+    │   ├── lookup_std.py
     │   └── render_views.py
     └── tests/
         ├── selftest.py
@@ -168,7 +193,7 @@ The `y=0` section opens the enclosure at its center so the board and cavity edge
 
 See [CHANGELOG.md](CHANGELOG.md) for release history.
 
-- Machine-readable GB/T JSON and envelope models for commonly purchased electromechanical components.
+- Envelope models for commonly purchased electromechanical components.
 - Automated 3D-to-2D engineering drawings with FreeCAD TechDraw.
 - Headless slicer CLI verification and printer calibration profiles.
 - Lightweight FEA and `MechAgent-Bench`.

@@ -15,6 +15,8 @@ CHECK = HERE.parent / "scripts" / "check.py"
 MOTION = HERE.parent / "scripts" / "check_motion.py"
 RENDER = HERE.parent / "scripts" / "render_views.py"
 DETECT = HERE.parent / "scripts" / "detect_env.py"
+LOOKUP = HERE.parent / "scripts" / "lookup_std.py"
+HARNESS = HERE.parent / "scripts" / "harness.py"
 
 
 def cube(x, side=10):
@@ -483,6 +485,254 @@ def discovery_cases(folder):
     return 4
 
 
+def cli(folder, script, *options, code=0, env=None):
+    result = subprocess.run([sys.executable, "-B", str(script), *options], cwd=folder, env=env,
+                            capture_output=True, text=True, timeout=120)
+    assert result.returncode == code, (options, result.returncode, result.stdout, result.stderr)
+    return result.stdout
+
+
+def nx_cases(folder):
+    spec = spec_from_file_location("detect_env", DETECT)
+    detector = module_from_spec(spec)
+    spec.loader.exec_module(detector)
+    root = folder / "NX sample"
+    suffix = ".exe" if os.name == "nt" else ""
+    journal, ugraf = root / "NXBIN" / ("run_journal" + suffix), root / "UGII" / ("ugraf" + suffix)
+    for path in (journal, ugraf):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+        path.chmod(0o755)
+
+    print("CASE NX environment probes, normal install layout, and uninstall records")
+    for key in detector.NX_ENV:
+        value = root if key == "UGII_BASE_DIR" else ugraf.parent
+        with patch.dict(os.environ, {name: str(value) if name == key else "" for name in detector.NX_ENV}):
+            assert detector.find_nx((), (), monotonic() + 2) == journal
+    records = [{"DisplayName": "NX 2312", "DisplayIcon": f'"{ugraf}",-1'}]
+    cleared = {key: "" for key in (*detector.NX_ENV, "ProgramFiles", "ProgramW6432", "ProgramFiles(x86)")}
+    with patch.dict(os.environ, cleared):
+        assert detector.find_nx(records, (), monotonic() + 2) == journal
+        if os.name == "nt":
+            common = folder / "Program Files" / "Siemens" / "NX2312" / "NXBIN" / journal.name
+            common.parent.mkdir(parents=True)
+            common.touch()
+            with patch.dict(os.environ, {"ProgramFiles": str(common.parents[3])}):
+                assert detector.find_nx((), (), monotonic() + 2) == common
+    print("PASS")
+
+    print("CASE NX registration, cache reuse, evidence-only fallback and legacy cache upgrade")
+    cache = folder / "nx-cache.json"
+    env = {**os.environ, **cleared, "CAD_STANDARDS_ENV_CACHE": str(cache), "CAD_STANDARDS_SEARCH_DIRS": ""}
+    registered = json.loads(cli(folder, HARNESS, "env", "--set-tool", f"nx={ugraf}", env=env))
+    assert registered["registered_tools"]["nx"] == str(ugraf)
+    assert registered["external_tools"]["nx"] == {"installed": True, "version": None, "executable": str(ugraf)}
+    evidence = registered["capability_matrix"]["nx"]
+    assert evidence["available"] and evidence["modeling_mode"] == "none"
+    assert any("ugraf" in message for message in evidence["degradation_notes"])
+    cached = json.loads(cli(folder, DETECT, env=env))
+    assert cached["cache_hit"] and cached["capability_matrix"] == registered["capability_matrix"]
+    legacy = json.loads(cache.read_text(encoding="utf-8"))
+    legacy.pop("_nx_search_env")
+    legacy["external_tools"].pop("nx")
+    legacy["registered_tools"] = {"openscad": sys.executable}
+    cache.write_text(json.dumps(legacy), encoding="utf-8")
+    env["UGII_BASE_DIR"] = str(root)
+    found = json.loads(cli(folder, DETECT, env=env))
+    assert not found["cache_hit"] and found["external_tools"]["nx"]["executable"] == str(journal)
+    assert found["registered_tools"]["openscad"] == sys.executable
+    assert found["capability_matrix"]["nx"]["modeling_mode"] == "journal_cli"
+    explicit = json.loads(cli(folder, DETECT, "--set-tool", f"nx={journal}", env=env))
+    assert explicit["registered_tools"]["nx"] == str(journal)
+    cli(folder, DETECT, "--set-tool", "nx=missing", code=2, env=env)
+    print("PASS")
+
+    print("CASE capability matrix and executable workflow with and without a STEP backend")
+    for engine, use_step in (("cadquery", True), ("freecadcmd", False), ("nx", False),
+                             ("openscad", False), ("stl_only", False)):
+        old_pipeline = {"modeling_3d": None, "step_check": "cadquery" if use_step else None,
+                        "drawing_2d": None, "views_render": "render_views.py"}
+        data = {"python_env": {"executable": "python", "cad_executable": "cad-python",
+                               "cad_packages": {"build123d": False, "cadquery": use_step},
+                               "packages": {"numpy": {"installed": True}}},
+                "external_tools": {name: {"installed": engine == name, "executable": str(journal)}
+                                   for name in detector.TOOLS}, "recommended_pipeline": old_pipeline}
+        output = detector.describe_workflow(data)
+        matrix, workflow = output["capability_matrix"], output["recommended_workflow"]
+        assert set(matrix) == {"build123d", "cadquery", "freecadcmd", "openscad", "solidworks", "nx", "stl_only"}
+        for name, row in matrix.items():
+            assert set(row) == {"available", "modeling_mode", "export_formats", "supported_checks", "degradation_notes"}
+            assert type(row["available"]) is bool and isinstance(row["degradation_notes"], list)
+            assert row["export_formats"] == (["stl"] if name in ("openscad", "stl_only") else ["step", "stl"])
+        assert set(workflow) == {"modeling", "handoff_format", "qa_command", "render_command", "limitations"}
+        assert workflow["modeling"] == engine and workflow["handoff_format"] == ("step" if use_step else "stl")
+        assert ("step_interference" in matrix[engine]["supported_checks"]) is use_step
+        assert workflow["qa_command"][0] == ("cad-python" if use_step else "python")
+        assert Path(workflow["qa_command"][1]) == CHECK and Path(workflow["render_command"][1]) == RENDER
+        assert data["recommended_pipeline"] == old_pipeline
+    print("PASS")
+    return 3
+
+
+def standards_cases(folder):
+    def lookup(*options, code=0):
+        return json.loads(cli(folder, LOOKUP, *options, "--json", code=code))
+
+    print("CASE standards database includes every checked-in source table")
+    data = json.loads((HERE.parent / "data" / "standards.json").read_text(encoding="utf-8"))
+    groups = [*data["fastener"].values(), *data["hole"].values(), *data["pin"].values(),
+              data["bearing"], data["fit"], data["insert"]]
+    sources = {table["source"] for table in groups}
+    assert data["schema_version"] == 1 and len(sources) == 13
+    assert sources == {f"references/{path.name}" for path in (HERE.parent / "references").glob("gbt-*.md")} | {
+        "references/inserts.md"}
+    assert [len(table["rows"]) for table in data["fastener"].values()] == [7, 5, 7, 7, 7]
+    assert all(len(table["rows"]) == 7 for table in (*data["hole"].values(), *data["pin"].values()))
+    assert len(data["bearing"]["rows"]) == 41 and len(data["fit"]["bands"]) == 8
+    assert {key: sum(map(len, value["rows"].values())) for key, value in data["insert"]["vendors"].items()} == {
+        "generic": 7, "cnc_kitchen": 5, "ruthex": 2}
+    print("PASS")
+
+    print("CASE standard fasteners and both edition selections")
+    for kind, metric, value in (("shcs", "knurled_head_dk_max_mm", 5.68), ("bhcs", "head_k_max_mm", 1.65),
+                                ("fhcs", "theoretical_head_dk_max_mm", 6.72),
+                                ("nut", "across_flats_s_max_mm", 5.5), ("washer", "thickness_max_mm", 0.55)):
+        for std in ("gbt", "iso"):
+            result = lookup("fastener", "m3", "--type", kind, "--std", std)
+            assert result["dimensions"][metric] == value and result["size"] == "M3"
+            assert result["standard"] == data["fastener"][kind]["standards"][std]
+    assert "error" in lookup("fastener", "M2", "--type", "bhcs", code=2)
+    assert "error" in lookup("fastener", "M9", code=2)
+    assert "error" in lookup("fastener", "M2", "--type", "fhcs", "--std", "iso", code=2)
+    print("PASS")
+
+    print("CASE hole series, GB/T and DIN counterbore differences, and countersink scope")
+    for series, diameter in (("fine", 3.2), ("medium", 3.4), ("coarse", 3.6)):
+        assert lookup("hole", "M3", "--series", series)["dimensions"]["diameter_mm"] == diameter
+    for std, diameter in (("gbt", 6), ("iso", 6.5)):
+        result = lookup("hole", "M3", "--kind", "counterbore", "--std", std)
+        assert result["dimensions"]["counterbore_diameter_mm"] == diameter
+        diff = result["standard_diff"]
+        assert diff["GB/T 152.3-1988"]["tolerance_band"] == "H13"
+        assert diff["DIN 974-1:2008-02"]["reference_depth_mm"] == 3.4
+    din = lookup("hole", "M2", "--kind", "counterbore", "--std", "iso")["dimensions"]
+    assert din["reference_depth_mm"] is None and "tolerance_band" not in din
+    cs = lookup("hole", "M3", "--kind", "countersink")
+    assert cs["dimensions"]["mouth_diameter_max_mm"] == 6.5 and cs["dimensions"]["included_angle_deg"] == 90
+    iso = lookup("hole", "M3", "--kind", "countersink", "--std", "iso")
+    assert iso["reference_only"] and iso["dimensions"] is None and "DIN 74:2020-01" in iso["related_standards"]
+    assert "error" in lookup("hole", "M3", "--kind", "countersink", "--series", "fine", code=2)
+    print("PASS")
+
+    print("CASE bearing code/bore, unlisted 6200, and both dowel pin kinds")
+    bearing = lookup("bearing", "608")["matches"][0]
+    assert (bearing["bore_mm"], bearing["outer_diameter_mm"], bearing["width_mm"]) == (8, 22, 7)
+    assert "608" in {row["code"] for row in lookup("bearing", "8")["matches"]}
+    assert lookup("bearing", "MR128zz")["matches"][0]["standards"] == {}
+    assert "not tabulated" in lookup("bearing", "6200", code=2)["error"]
+    for kind in ("hardened", "unhardened"):
+        dims = lookup("pin", "4.0", "--type", kind)["dimensions"]
+        assert dims["m6_min_mm"] == 4.004 and dims["approximate_end_chamfer_c_mm"] == 0.63
+        assert ("h8_min_mm" in dims) is (kind == "unhardened")
+    print("PASS")
+
+    print("CASE generic, CNC Kitchen and Ruthex commodity inserts")
+    generic = lookup("insert", "M3")
+    assert generic["is_standard"] is False and len(generic["variants"]) == 3
+    assert generic["variants"][0]["coupon_hole_range_mm"] == [3.8, 4.0]
+    cnc = lookup("insert", "M3", "--vendor", "cnc_kitchen")
+    assert cnc["vendor"] == "CNC Kitchen" and cnc["variants"][0]["supplier_hole_diameter_mm"] == 4
+    ruthex = lookup("insert", "M2.5", "--vendor", "ruthex")
+    assert ruthex["is_standard"] is False and ruthex["variants"] == [{"length_mm": 5.7, "reference_only": True}]
+    assert "error" in lookup("insert", "M3", "--vendor", "ruthex", code=2)
+    print("PASS")
+
+    print("CASE fit 22 H7/g6, band endpoints and signed fit classes")
+    result = lookup("fit", "22", "--hole", "H7", "--shaft", "g6")
+    assert result["hole"]["deviations_um"] == [0, 21] and result["hole"]["limits_mm"] == [22, 22.021]
+    assert result["shaft"]["deviations_um"] == [-20, -7] and result["shaft"]["limits_mm"] == [21.98, 21.993]
+    assert (result["Cmin"], result["Cmax"], result["fit_type"]) == (0.007, 0.041, "clearance")
+    for nominal, expected in (("1", 10), ("3", 10), ("3.001", 12), ("18", 18), ("120", 35)):
+        assert lookup("fit", nominal, "--hole", "H7", "--shaft", "g6")["hole"]["deviations_um"] == [0, expected]
+    for shaft, kind in (("h6", "clearance"), ("k6", "transition"), ("p6", "interference")):
+        assert lookup("fit", "22", "--hole", "H7", "--shaft", shaft)["fit_type"] == kind
+    for invalid in ("NaN", "0.999", "120.001"):
+        assert "error" in lookup("fit", invalid, "--hole", "H7", "--shaft", "g6", code=2)
+    human = cli(folder, LOOKUP, "fit", "22", "--hole", "H7", "--shaft", "g6")
+    assert "Cmin: 0.007" in human and "Cmax: 0.041" in human
+    print("PASS")
+    return 6
+
+
+def harness_cases(folder):
+    print("CASE harness command dispatch and original exit codes")
+    env = {**os.environ, "CAD_STANDARDS_ENV_CACHE": str(folder / "harness-unused-cache.json")}
+    for command, script in (("env", DETECT), ("std", LOOKUP), ("verify", CHECK),
+                            ("motion", MOTION), ("render", RENDER)):
+        # Help uses the child script's usage, rather than a duplicated parser.
+        child = cli(folder, script, "--help", env=env)
+        assert cli(folder, HARNESS, command, "--help", env=env) == child
+    assert json.loads(cli(folder, HARNESS, "std", "--json", "fastener", "M3"))["query_type"] == "fastener"
+    assert cli(folder, HARNESS, "verify", "--json", "base.stl", "hit.stl", code=1) == cli(
+        folder, CHECK, "--json", "base.stl", "hit.stl", code=1)
+    print("PASS")
+
+    def audit(*options, code=0, out=None):
+        args = ["--out-dir", out] if out is not None else []
+        summary = cli(folder, HARNESS, "audit", *options, *args, code=code)
+        path = folder / (out or ".") / "audit_report.json"
+        report = json.loads(path.read_text(encoding="utf-8"))
+        assert report["schema_version"] == 1 and report["exit_code"] == code
+        assert summary.startswith("AUDIT " + report["overall_status"])
+        return report
+
+    print("CASE harness audit STL static checks, sampled motion and both PNGs")
+    matplotlib = find_spec("matplotlib") is not None
+    report = audit("base.stl", "clear.stl", "--process", "FDM", "--material", "PLA", "--measure-wall",
+                   "--wall", "1.2", "--fit", "10.2", "10", "0.1", "--motion-fixed", "base.stl",
+                   "--motion-moving", "clear.stl", "--joint", "translate", "--axis", "1,0,0",
+                   "--range", "-1,0", "--steps", "3", "--section", "-y=5",
+                   code=0 if matplotlib else 2, out="audit stl")
+    assert report["static"]["status"] == report["motion"]["status"] == "PASS"
+    assert "wall_extraction" in report["static"]["checked"] and report["motion"]["range"] == [-1, 0]
+    if matplotlib:
+        assert set(report["outputs"]) == {"four_view", "section"}
+        for value in report["outputs"].values():
+            assert (folder / value).read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    else:
+        assert all(result["status"] == "REVIEW" for result in report["render"].values())
+        assert not report["outputs"]
+    print("PASS")
+
+    print("CASE harness audit REVIEW/FAIL aggregation and unavailable section")
+    review = audit("base.stl", "touch.stl", "--steps", "3", code=2)
+    assert review["static"]["status"] == review["motion"]["status"] == "REVIEW"
+    assert review["motion"]["diagnostics"][0]["target"] == "arguments"
+    fail = audit("base.stl", "hit.stl", "--section", "z=5", code=1)
+    assert fail["static"]["status"] == "FAIL" and fail["render"]["section"]["status"] == "REVIEW"
+    assert fail["motion"] is None and not fail["outputs"]
+    corner = audit("base.stl", "--process", "CNC", "--material", "6061", "--corner", "2", "2", code=2)
+    assert any("inner_R" in record["detail"] for record in corner["static"]["checks"])
+    print("PASS")
+
+    print("CASE harness audit STEP geometry, motion, and backend degradation")
+    available = (folder / "motion-fixed.step").exists()
+    if not available:
+        (folder / "motion-fixed.step").write_text("ISO-10303-21;\n", encoding="ascii")
+    report = audit("motion-fixed.step", *(["motion-moving.step", "--motion-fixed", "motion-fixed.step",
+                                           "--motion-moving", "motion-moving.step", "--joint", "translate",
+                                           "--axis", "1,0,0", "--range", "0,1", "--steps", "3"] if available else []),
+                   code=0 if available else 2, out="audit_step")
+    assert report["overall_status"] == ("PASS" if available else "REVIEW")
+    assert not report["outputs"] and report["render"] == {}
+    if available:
+        assert report["motion"]["status"] == "PASS"
+        pair = next(record for record in report["static"]["checks"] if record["category"] == "pair")
+        assert abs(pair["metrics"]["gap_lower_bound_mm"] - 3) < 1e-6
+    print("PASS")
+    return 4
+
+
 def main():
     with TemporaryDirectory(dir=HERE) as temp:
         folder = Path(temp)
@@ -570,6 +820,7 @@ def main():
         run(folder, ["seam.stl"], 0, "topology_weld_mm=1e-05")
         passed = 36 + json_cases(folder) + step_cases(folder) + occlusion_case(folder)
         passed += motion_cases(folder) + motion_step_case(folder)
+        passed += standards_cases(folder) + harness_cases(folder)
         for relative, options in (("assembly_4view.png", ()), ("nested/views/out.png", ()),
                                   ("assembly_section_y.png", ("--section", "y=5"))):
             output = folder / relative
@@ -617,6 +868,7 @@ def main():
         run(outside, ["part.stl"], 0, "RESULT PASS", cwd_relative=True)
         passed += detection_cases(outside)
         passed += discovery_cases(outside)
+        passed += nx_cases(outside)
     assert not outside.exists()
     print(f"{passed}/{passed} cases passed, temporary models, PNG and cache removed")
 

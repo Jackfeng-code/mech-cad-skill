@@ -1,0 +1,13 @@
+[project]
+name = "cad-modeling-standards"
+version = "1.7.0"
+description = "Python environments for the CAD Modeling Standards skill"
+requires-python = ">=3.12"
+
+[project.optional-dependencies]
+minimal = ["numpy", "matplotlib"]
+cad = ["numpy", "matplotlib", "scipy", "build123d"]
+cadquery = ["numpy", "matplotlib", "scipy", "cadquery"]
+
+[tool.uv]
+package = false

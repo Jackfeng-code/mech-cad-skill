@@ -1,93 +1,81 @@
 ---
 name: cad-modeling-standards
 description: >-
-  设计、修改或审查可制造的机械零件与装配体时使用，涵盖参数化建模、公制 GB/T 与 ISO 标准件及配合、FDM 和 CNC 工艺、装配配合及 STEP/STL 自检。不适用于纯视觉渲染或游戏美术建模。
-  Triggers include manufacturable 3D CAD with build123d, CadQuery or FreeCAD, FDM/CNC DFM, metric GB/T & ISO fasteners and fits, STEP/STL interference & wall-thickness check, and 4-view section.
+  Design, modify, or audit manufacturable mechanical parts and assemblies with an adaptive CAD harness for build123d,
+  CadQuery, FreeCAD, OpenSCAD, SolidWorks, and Siemens NX (UG). Use deterministic GB/T and ISO/DIN standard lookup,
+  FDM/CNC DFM, STEP/STL static interference, wall-thickness and motion audits, and four-view and section rendering.
 ---
 
-# 三维建模工程规范 v1.6 · 公制 GB/T & ISO
+# CAD Modeling Standards v1.7
 
-## 开工条件
+## Adaptive Startup
 
-- 同一会话仅在首次开工时运行一次 `python "<skill_root>/scripts/detect_env.py"`。沿用结果，只有中途安装或登记新工具、已记录工具调用失败时才刷新。遇 `diagnostics` 时说明探测范围与登记方式，详见[工具链探测](references/check.md#工具链探测)。
-- 用户显式指定的建模或出图引擎优先。`recommended_pipeline` 仅在用户未指定时作为默认建议。若首次探测未找到指定工具，告知用户探测范围与登记方式。
-- 使用 Python CAD 建模或校验 STEP 时，若探测返回 `python_env.cad_executable`，直接以该解释器启动独立进程执行建模脚本或 `scripts/check.py`。
-- Python 建模及校验与 FreeCAD 或其他外部 CAD 分别在独立进程调用，仅通过公共坐标、单位 mm 的 STEP/STL 文件交接。禁止将 FreeCAD 内置 Python 加入系统 `PYTHONPATH`。
+- On first use in a session, run `python "<skill_root>/scripts/harness.py" env`. Reuse the cached result. Run with `--refresh` when tools change, are registered, or a recorded tool fails.
+- Respect the user's explicit modeling or drawing engine. Otherwise choose using `capability_matrix` and `recommended_workflow`. If the chosen engine is missing or discovery reports diagnostics, explain the search scope and registration options. [CAD Engine Pipelines](references/pipelines.md) · [Discovery and registration](references/check.md#工具链探测)
+- Use `python_env.cad_executable`, when available, to launch standalone Python CAD and STEP audits. Run external CAD and Python CAD/QA in separate processes. Exchange only STEP/STL in shared assembly coordinates and mm. Never add FreeCAD's bundled Python to `PYTHONPATH`.
 
-建模前逐件声明 `目标工艺 | 材料及牌号 | 单位 mm | 右手系及基准 | 构建方向或装夹方向 | 载荷与运动 | 配合目标`。优先沿用已知条件。缺工艺或材料时，先询问并暂停实体定型，可先列参数和风险。用户授权默认时用 FDM + PLA，PETG 单独标定。打印默认沿 +Z 逐层构建，记录装配到打印的变换。
+## Process and Datum Declaration
 
-- FDM 读 [打印规则](references/fdm.md)，SLA/SLS 只用其中的差异速查。
-- CNC 读 [加工规则](references/cnc.md) 和 [GB/T 1800.2 / ISO 286-2](references/gbt-1800-2.md)。切换时清零打印补偿，按功能重选公差带、刀具和装夹，再生成并复检所有关联件。混合装配逐界面核算两侧极限。
+- Before modeling, declare each part's process, material and grade, mm units, right-handed coordinates and datums, build or setup direction, loads and motion, and fit target. Use known conditions. When process or material is missing for a precision fit, a high-load part, or a job with clear process ambiguity such as metal/CNC work, ask and pause final solid definition. Parameter and risk notes can proceed.
+- For routine rapid prototypes with no specified process, state the default assumption `FDM + PLA (0.4 mm nozzle, +Z)`, substituting the user's material if specified. Proceed with the first model and `harness.py audit`. End the delivery with one sentence offering to switch process or material and recalculate compensation.
+- Calibrate PETG separately. Print along +Z by default and record the assembly-to-print transform. Use the FDM rules and consult their process differences for SLA or SLS. [FDM rules](references/fdm.md)
+- For CNC, clear print compensation and reselect tolerance grades, cutter and workholding by function. Regenerate and recheck affected parts. For mixed processes, calculate the limits on both sides of each interface. [CNC rules](references/cnc.md)
 
-### 2D 工程图或草图
+### 2D Drawings and Sketches
 
-- 优先按图面投影标注解读，缺标注时以第一视角作读图起点并记录疑点。先输出主基准、外包络、关键孔／槽／螺纹与公差及存疑标注的读图清单，核对尺寸链闭合后建模。
-- 按图复刻采用图面名义尺寸，工艺风险单独记录。仅当用户明确要求转工艺打样、改型或正向设计，才施加工艺补偿并逐项列明改动。
-- 复杂腔体或剖面复刻件须用 `scripts/render_views.py --section` 输出与原图同视角的剖视图，按图面方向和剖面位置逐项复核凸台、筋、孔槽等特征后交付。
+- Follow projection markings. If absent, start with first-angle projection and record uncertainties. List the primary datum, envelope, critical holes, slots, threads, tolerances and ambiguous callouts. Close the dimension chain before building.
+- Reproduce nominal drawing dimensions and record process risks separately. Apply and itemize compensation only when the user requests adaptation for prototyping, redesign, or a new design.
+- For complex cavities or models reconstructed from sections, use `--section` and verify the corresponding drawing view and cut plane. Check each boss, rib, hole and slot before delivery.
 
-## 从接口到实体
+## Deterministic Standards
 
-涉及骨架派生、布尔失效、特征树或复杂机构时，按需查阅[建模实操范式](references/modeling-patterns.md)。
+- First run `python "<skill_root>/scripts/harness.py" std ... --json` for fasteners, clearance holes, counterbores, countersinks, bearings, pins, heat-set inserts and ISO 286-2 fits. Use `fastener`, `hole`, `bearing`, `pin`, `insert` or `fit`. Read references as needed for process guidance or details outside the lookup. Cross-check selections at mating interfaces.
+- Use the user's explicit standard. Otherwise default Chinese input to GB/T and English input to ISO and applicable metric DIN. Pass `--std gbt` or `--std iso` explicitly where supported. Use the selected edition's dimensions and disclose differences such as GB/T 152.3 versus DIN 974-1 for ISO 4762 screw heads. Record standard numbers and editions in drawings and the BOM. [Counterbore comparison](references/gbt-152-3.md)
+- Check company standards and supplier specifications before formal drawings, critical fits or purchasing. Select commodity parts such as heat-set inserts and MR bearings using supplier drawings and measured dimensions. Validate inserts with test coupons. Never assign fabricated GB/T or ISO numbers. [Insert guidance](references/inserts.md)
 
-1. 先建独立组件、装配坐标和自由度。由主基准面 A、中心轴 B 和定向特征 C 派生孔阵列、止口与配合面。例 `x_i = x_B + (i - (n-1)/2) * pitch`。
-2. 优先选所用标准体系的现成公制件。能采购紧固、旋转或滑动导向、定位件时，禁止自造塑料螺纹或非标转轴。按载荷选型后尽量统一 M2/M2.5/M3/M4/M5 等直径、工具与长度档。
-3. 分开保存名义值、实测值、功能间隙和工艺补偿。例如 `OD_nom=22.0`、`c_rad=0.15` 为单边试配示例，`D_model=OD_ref+2*c_rad+delta_D`，记录 OD_ref 的来源。切片器与模型只补偿一次。
-4. 先做主实体、承载路径与功能接口，再做根部结构圆角和筋，复核后续孔槽切除的净截面。最后处理非配合外露边的修饰圆角或倒角。保护轴肩、基准和密封面，贴床边优先 45° 倒角。
-5. 查悬臂根部、孔边剩余实体、薄壁大平面和截面突变。按力流加宽根部、移孔、加筋或渐变过渡，复查工具与运动空间。
+## From Interfaces to Solids
 
-## 按需选表
+1. Define separate components, shared assembly coordinates and degrees of freedom. Derive hole patterns, registers and mating surfaces from primary plane A, center axis B and clocking feature C, for example `x_i = x_B + (i - (n-1)/2) * pitch`.
+2. Prefer off-the-shelf metric fasteners, bearings, guides, and pins over custom plastic equivalents unless the user explicitly asks for monolithic printed threads or pivots. Size parts for load and consolidate diameters, lengths and tools.
+3. Keep nominal and measured values, functional clearance and process compensation distinct. Record the source of `OD_ref` in `D_model = OD_ref + 2*c_rad + delta_D`. Apply compensation once across CAD and the slicer.
+4. Build the main solid, load path and interfaces before structural root fillets and ribs. Recheck net sections after holes and slots. Add cosmetic edge breaks last, away from mating surfaces. Protect shoulders, datums and seals. Prefer 45° chamfers at print-bed edges.
+5. Check cantilever roots, material around holes, broad thin walls and abrupt section changes. Follow the load path when widening sections, relocating holes, adding ribs or tapering transitions. Recheck tool access and motion clearance.
 
-已知本轮涉及多个相互独立的标准时，可并行批量读取相关表，再按配合关系交叉核对。
+Use the feature library for interface construction and the modeling patterns for skeletons, Boolean failures, feature history and complex mechanisms. [Feature library](references/features.md) · [Modeling patterns](references/modeling-patterns.md)
 
-- 用户显式指定的标准体系优先，语言只决定默认值。未指定时，中文输入采用 GB/T 标号与尺寸，英文输入采用 ISO 及适用的公制 DIN 标号与尺寸。
-- 遇尺寸差异，按所选体系和版次取值并注明差异，例如 GB/T 152.3 与 DIN 974-1 配 ISO 4762 的柱形沉孔。图纸及 BOM 记录实际使用的标准号和版次。
-- 常用公制标准尺寸已完成交叉核对。正式出图、关键配合与采购前仍须结合企业标准或供方规格复核。热熔螺母、MR 轴承等商品件按供方图选型，禁止为其编造 GB/T 或 ISO 编号。
+## Assembly and Disassembly
 
-- 螺钉 [70.1 / ISO 4762](references/gbt-70-1.md)、[70.2 / ISO 7380-1](references/gbt-70-2.md)、[70.3 / ISO 10642](references/gbt-70-3.md)，螺母 [6170 / ISO 4032](references/gbt-6170.md)，垫圈 [97.1 / ISO 7089](references/gbt-97-1.md)。
-- 过孔 [5277 / ISO 273](references/gbt-5277.md)，锥形沉孔 [152.2 / DIN 74 / ISO 15065](references/gbt-152-2.md)，柱形沉孔 [152.3 / DIN 974-1](references/gbt-152-3.md)。
-- 轴承 [276 / ISO 15](references/gbt-276.md)，圆柱销 [119.1 / ISO 2338](references/gbt-119-1.md)、[119.2 / ISO 8734](references/gbt-119-2.md)。
-- 按[特征库](references/features.md)构造接口。[热熔铜螺母](references/inserts.md)按现货实测及试片选型。
+- Separate locating from fastening. Use registers or pins for alignment, clearance holes for fastener passage, and asymmetry to prevent reversed assembly. After locating on a plane, consider a round pin and a slot relieved along the line joining the pins. Check the remaining degrees of freedom.
+- For press fits, check maximum interference, insertion force and removal access. For clearance fits, compute `Cmin = hole_min − shaft_max` and `Cmax = hole_max − shaft_min`. For moving parts, budget position error, tilt, thermal change and deflection. Check full travel, endpoints and intermediate extremes.
+- Evaluate the actual insertion and reverse removal order. Reserve space for screws, washers, wrench insertion and swing, screwdrivers and pin extraction. Check whether earlier parts block holes.
 
-## 装配与拆卸 DFA
+## DFM Screening
 
-- 分离定位与紧固。关键对位采用止口或销，螺栓过孔只供穿入。用非对称特征防反装。平面定位后可用一圆销配一沿两销连线释放的长孔，逐项核对剩余自由度。
-- 静态紧配核算最大过盈、装入力和拆卸路径。间隙配合核算 `Cmin=孔下限−轴上限`、`Cmax=孔上限−轴下限`。活动件另扣位置偏差、倾斜、热变形及挠度，检查全程扫掠、端点和中间极值。
-- 按实际顺序逐步插入和反向拆出。给螺钉、垫圈、扳手直插与回转、螺丝刀和退销留包络，检查先装件是否封孔。
+FDM starting points apply to PLA/PETG, a 0.4 mm nozzle, 0.4 mm line width and 0.2 mm layers. Redesign below the suggested limits or provide validation.
 
-## 量化初筛
-
-FDM 数值为 PLA/PETG、0.4 喷嘴、0.4 线宽、0.2 层高的试样起点。低于建议下限须重设计或提供验证依据。
-
-|项目|判据与处置|
-|---|---|
-|FDM 壁厚|普通壁 ≥3 道线宽即 1.2，承力区先取 ≥4 道即 1.6，再校核强度|
-|FDM 单边功能间隙|静态贴合试片 0～0.10，可拆 0.15～0.25，活动 0.25～0.40，过盈另测|
-|FDM 悬空与受力|下表面偏离竖直壁 >45° 时检查支撑或桥接，主拉力沿 Z 时复核层间断裂|
-|CNC 立铣内腔|垂直内角 R ≥ 刀具半径，优先留余量。禁止指定尖锐直角，核对刃长与刀柄|
-|CNC 配合|1～120 mm 默认基孔制 H7，按极限偏差复算，禁用打印经验补偿|
+| Item | Acceptance and action |
+| --- | --- |
+| FDM walls | Ordinary walls ≥3 line widths (1.2 mm). Loaded zones start at ≥4 (1.6 mm), then check strength. |
+| FDM clearance per side | Coupon starting ranges in mm are 0–0.10 for static mating, 0.15–0.25 for removable and 0.25–0.40 for moving fits. Calibrate interference separately. |
+| FDM overhang and load | Check supports or bridging when a downward face deviates more than 45° from vertical. Check layer separation under principal Z tension. |
+| CNC pocket corners | Vertical inside radius R ≥ cutter radius. Prefer margin, avoid sharp corners and check flute length and holder access. |
+| CNC fits | Default to hole-basis H7 for 1–120 mm. Recalculate from limit deviations and exclude print compensation. [Fit table](references/gbt-1800-2.md) |
 
 ## Critical Anti-patterns
 
-禁止用魔法数字拼坐标、合并运动件、靠螺栓过孔定位、多紧销或多基准互锁、用大量重叠布尔体掩盖零厚度、全边圆角侵入配合面、半径与直径补偿混用、给商品件虚构标准编号、将包围盒相交直接判作穿透。
+Never use magic coordinates, merge moving parts, locate with bolt clearance holes, overconstrain with multiple tight pins or datums, mask zero thickness with overlapping Booleans, fillet every edge into functional surfaces, mix radial and diametral compensation, invent standards for commodity parts, or treat AABB overlap as proof of penetration.
 
-## 自检 Checklist
+## Unified Audit Checklist
 
-### 快速打样（默认）
+- **Rapid prototyping (default)** requires declared process and material, datum-driven modeling, an actual audit and visual review of the four views. Use `--measure-wall` as needed on critical FDM parts. Report only key parameters, changes, measured `audit` results, and risks that need review. Keep the wording brief.
+- **Formal delivery** applies to released drawings, outside manufacturing or requested full review. Perform the full DFA review and verify standards, editions and limit dimensions. Record evidence and retests in the six-column report. [Reporting template](references/check.md#命名与报告)
+- [ ] Run `python "<skill_root>/scripts/harness.py" audit ...` from the model directory. Resolve inputs from the working directory before the skill root. Export each part in assembly coordinates and use one geometry format per assembly audit. Pass matching process and material when checking manufacturing conditions. [Audit and export details](references/pipelines.md#downstream-checks-and-fallback)
+- [ ] Record process, material, datums, parameter sources, specs and review items for each part. Regenerate and check linked holes after parameter changes. Check walls, overhangs, layer direction or toolpaths, cutter radius and workholding. Record the thinnest location and its threshold.
+- [ ] Recalculate limit fits and verify tool envelopes, assembly and removal sequences, allowed contacts and intentional interference. Sample rotary or linear motion and revisit endpoints and narrow clearances. Check for collisions between samples. [Motion options](references/check.md#运动扫掠检查)
+- [ ] Deliver a full assembly file when the engine supports it, plus per-part STL for visual four-view review. Use `--section` for complex cavities, threaded engagement or nested fits. For high-face-count assemblies with full STEP interference verified, check each STL for closure and applicable FDM overhangs and use `harness.py render` to make assembly views. The duplicate STL pairwise check is optional in that case.
+- [ ] Use `snake_case` for model and view filenames. Use snake_case English filenames in the delivery manifest, BOM, and report (include Chinese functional names when delivering in Chinese). State missing backends, skipped checks and coverage gaps. Rerun affected parts and all mating interfaces after local edits. Require assembly-wide evidence for assembly acceptance.
 
-明确工艺与材料并按基准建模，再实跑 `check.py` 和四视图验收。FDM 关键件可加 `--measure-wall`。给出改动、实测结果和待复核项，免写完整六列表。
-
-### 正式交付
-
-正式交付、外发加工或用户要求完整评审时，执行全套 DFA 审查，逐项复核所用标准、版次与极限尺寸，按[六列表模板](references/check.md#命名与报告)记录证据和复测。
-
-### 共用验收
-
-- [ ] 记录逐件工艺、材料、基准、参数来源、规格和待核项。改变关键参数后重新生成并核对关联孔位。
-- [ ] 核对壁厚、悬空、层向或刀路、刀具半径和装夹，记录最薄处与对应阈值。
-- [ ] 复算极限配合，检查运动、工具包络及正反装配顺序。列出允许的接触和设计过盈。
-- [ ] 单自由度转动或平移用 `check_motion.py` 复核离散姿态。端点与狭小间隙区须复查，相邻采样点之间仍可能瞬时碰撞。见[运动扫掠检查](references/check.md#运动扫掠检查)。
-- [ ] 从模型目录运行 `python "<skill_root>/scripts/check.py" a.stl b.stl`，将 `<skill_root>` 替换为当前 Skill 目录。STEP 校验按开工条件使用 `cad_executable`。相对模型路径优先查当前目录，再查 Skill 根目录。按[校验说明](references/check.md)选择输入与参数。逐件导出并保留公共坐标。
-- [ ] 多件装配同步交付总装配体文件（建模引擎支持时，如 `assembly.step` 或 `.SLDASM`）。用逐件导出的公共坐标 STL 运行 `python "<skill_root>/scripts/render_views.py" a.stl b.stl --out assembly_4view.png`，输出四视图供人工视觉验收。
-- [ ] 多件高面数装配已用 STEP 后端完成全量实体干涉精查时，STL 逐件检查闭合与适用的 FDM 悬空，并生成四视图，可省去整套 STL 两两窄相干涉。复杂腔体、螺纹啮合或嵌套配合可在渲染时加 `--section y=0`，另输出剖切四视图辅助验收。
-- [ ] 导出模型和视图使用 `snake_case`，交付清单、BOM 和报告列出英文文件名及中文功能名，细则见[命名与报告](references/check.md#命名与报告)。
-- [ ] 明确记录缺后端、未运行或未覆盖项。局部微调仍须实际复测受影响零件及所有关联配合界面，禁止用局部通过代替整机验收。
+```sh
+python "<skill_root>/scripts/harness.py" audit body.stl cover.stl --process FDM --material PLA --measure-wall --out-dir out/mesh --section y=0
+python "<skill_root>/scripts/harness.py" audit frame.step arm.step --motion-fixed frame.step --motion-moving arm.step --joint rotate --axis 0,0,1 --range 0,90 --steps 19 --out-dir out/step
+```

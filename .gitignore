@@ -5,6 +5,10 @@ __pycache__/
 env_cache.json
 .env-cache-*
 
+# Local uv environment and dependency resolution
+/.venv/
+/uv.lock
+
 # Operating-system files
 .DS_Store
 Thumbs.db

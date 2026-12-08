@@ -1,6 +1,6 @@
 interface:
-  display_name: "三维建模工程规范"
-  short_description: "按公制 GB/T & ISO 设计机械件与装配体，复核配合、制造和装配风险"
-  default_prompt: "使用 $cad-modeling-standards 明确工艺和材料，按所选公制 GB/T 或 ISO 体系设计可制造的机械装配体并报告几何自检结果。"
+  display_name: "CAD Modeling Standards"
+  short_description: "Adaptive CAD, metric standards and STEP/STL audits"
+  default_prompt: "Use $cad-modeling-standards to declare the process and material, design a manufacturable assembly, verify GB/T or ISO/DIN fits, and run a STEP/STL audit with views."
 policy:
   allow_implicit_invocation: true

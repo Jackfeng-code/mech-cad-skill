@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/Jackfeng-code/mech-cad-skill/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Jackfeng-code/mech-cad-skill/actions/workflows/ci.yml)
 
-**在打印或加工前，自动查出 AI 生成零件的装配干涉和薄壁。** 这个 [Agent Skill](https://agentskills.io/specification) 支持 STEP/STL 装配干涉检查，以及闭合单壳 STL 壁厚抽检。
+**在打印或加工前，自动查出 AI 生成零件的装配干涉和薄壁。** 这个 [Agent Skill](https://agentskills.io/specification) 提供自适应 CAD 工具链、确定性标准查表与 STEP/STL 一键验收。
 
 ![同一块电路板在三种内腔宽度下分别出现干涉、接触和间隙](examples/pcb-fit/assets/pcb-fit.png)
 
@@ -31,10 +31,20 @@ PASS 1:clear.stl <> 2:board.stl STL separated, narrow phase clear
 
 用于非标支架、壳体、夹具等零件的正向设计，复核 FDM/CNC 可制造性、装配接口和工具空间，或在交付前对照 2D 图纸核查关键特征。[建模实操范式](skills/cad-modeling-standards/references/modeling-patterns.md)涵盖基准驱动、布尔鲁棒性和特征顺序。
 
-| 工具 | 协作方式 |
-| --- | --- |
-| build123d 或 CadQuery | 参数化建模并导出零件，使用探测到的 CAD Python 做 STEP 校验。 |
-| FreeCAD 或其他 CAD 引擎 | 独立进程运行，通过公共装配坐标和 mm 的 STEP/STL 交接。禁止把 FreeCAD 内置 Python 加入共享 `PYTHONPATH`。 |
+### 自适应 CAD 工具链
+
+`harness.py env` 的 `capability_matrix` 汇报可用性、建模方式、导出格式、支持的检查及降级说明。`recommended_workflow` 给出本机推荐引擎、交接格式及验收和渲染命令。用户显式指定的引擎优先。[CAD 引擎流水线](skills/cad-modeling-standards/references/pipelines.md)
+
+| 引擎 | 建模方式 | 交接格式 |
+| --- | --- | --- |
+| build123d | 无界面 Python | STEP、STL |
+| CadQuery | 无界面 Python | STEP、STL |
+| FreeCADCmd | 无界面命令行 | STEP、STL |
+| OpenSCAD | 无界面命令行 | STL |
+| SolidWorks | VBA 宏或 COM | STEP、STL |
+| Siemens NX / UG | 通过 `run_journal` 执行 NX Open Journal | STEP、STL |
+
+STL 兜底流程可接收已有网格。外部 CAD 与 Python CAD 分进程运行，按公共装配坐标和 mm 交接。禁止把 FreeCAD 内置 Python 加入 `PYTHONPATH`。STEP 校验使用探测到的 `cad_executable`。
 
 ### 能力边界
 
@@ -78,23 +88,32 @@ ln -s "$(pwd -P)/skills/cad-modeling-standards" "$HOME/.agents/skills/"
 
 在 Codex 中输入 `$cad-modeling-standards` 调用。其他兼容客户端使用各自的技能导入位置。参见 [Codex Skills 文档](https://developers.openai.com/codex/skills)。
 
-## 快速命令
+### 用 uv 准备 Python 环境
 
-从仓库根目录运行，将示例文件名替换为实际导出件。STL 检查需要 Python 和 NumPy，PNG 渲染需要 Matplotlib。SciPy 可选，STEP 检查需要 build123d 或 CadQuery。探测到独立 CAD 环境时，用返回的 `cad_executable` 执行 STEP 检查命令。
+在克隆后的仓库根目录用 `uv` 创建 Python 3.12 的 `.venv`，并安装指定依赖组。纯 STL 校验与渲染只需 NumPy 和 Matplotlib，最小组无需 SciPy 或 OCCT。[uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```sh
-python skills/cad-modeling-standards/scripts/detect_env.py --no-cache
-python skills/cad-modeling-standards/scripts/check.py bracket.stl --measure-wall --process FDM --material PETG
-python skills/cad-modeling-standards/scripts/check.py body.step cover.step
-python skills/cad-modeling-standards/scripts/check_motion.py --fixed frame.stl --moving arm.stl --joint rotate --axis 0,0,1 --range 0,90 --steps 19
-python skills/cad-modeling-standards/scripts/render_views.py body.stl cover.stl --out out/assembly_4view.png
-python skills/cad-modeling-standards/scripts/render_views.py body.stl cover.stl --section y=0 --out out/assembly_section_y.png
-python skills/cad-modeling-standards/tests/selftest.py
+uv sync --python 3.12 --extra minimal
 ```
 
-运动检查对单自由度旋转或平移做离散姿态采样。相邻采样点之间仍可能发生瞬时碰撞。[运动检查参数与退出码](skills/cad-modeling-standards/references/check.md#运动扫掠检查)
+需要 STEP 校验时，运行 `uv sync --python 3.12 --extra cad` 安装 build123d，或用 `uv sync --python 3.12 --extra cadquery` 安装 CadQuery。两组均含 SciPy。在具备对应依赖的环境中，也可以直接运行 `python` 命令。
 
-探测脚本省略 `--no-cache` 时可使用用户级缓存。登记方式、状态判据和交付流程见[命令参考](skills/cad-modeling-standards/references/check.md)。v1.5.0 已在独立 CAD Python 中通过 **59/59** 项回归，包括 STEP 干涉、分离和接触用例。[完整日志](skills/cad-modeling-standards/tests/selftest.log)
+## 快速命令
+
+同步依赖后从仓库根目录运行。可将自带的 PCB 模型替换为保持公共装配坐标的实际导出件。`uv run --no-sync` 使用已同步的环境。
+
+```sh
+uv run --no-sync python skills/cad-modeling-standards/scripts/harness.py env
+uv run --no-sync python skills/cad-modeling-standards/scripts/harness.py std hole M3 --kind counterbore --std gbt --json
+uv run --no-sync python skills/cad-modeling-standards/scripts/harness.py std fit 22 --hole H7 --shaft g6 --json
+uv run --no-sync python skills/cad-modeling-standards/scripts/harness.py audit examples/pcb-fit/models/clear.stl examples/pcb-fit/models/board.stl --out-dir out/pcb --section y=0
+```
+
+验收写出 `audit_report.json`，退出码 `0` 为 PASS、`1` 为 FAIL、`2` 为 REVIEW。加 `--measure-wall` 抽检 STL 壁厚。用 `--motion-fixed`、`--motion-moving`、`--joint`、`--axis`、`--range` 和 `--steps` 对单自由度旋转或平移采样，采样点之间的碰撞须另行复核。[验收示例](skills/cad-modeling-standards/references/pipelines.md#downstream-checks-and-fallback) · [运动检查参数](skills/cad-modeling-standards/references/check.md#运动扫掠检查)
+
+`env` 沿用用户级缓存。工具变更后用 `env --refresh` 重扫，登记方式可用 `env --help` 查看。[命令参考](skills/cad-modeling-standards/references/check.md)
+
+v1.7.0 本地回归在独立 CAD Python 中通过 **86/86**，按 GitHub Actions 的 Python 3.12 最小依赖配置通过 **80/80**。PCB 示例在两套环境通过，其中独立 CAD Python 也通过 `--step` 校验。[完整日志](skills/cad-modeling-standards/tests/selftest.log)
 
 ## PCB 装配预览
 
@@ -119,6 +138,7 @@ python skills/cad-modeling-standards/tests/selftest.py
 ├── LICENSE
 ├── README.md
 ├── README_CN.md
+├── pyproject.toml
 ├── examples/pcb-fit/
 │   ├── demo.py
 │   ├── generate.py
@@ -133,6 +153,8 @@ python skills/cad-modeling-standards/tests/selftest.py
     ├── SKILL.md
     ├── agents/
     │   └── openai.yaml
+    ├── data/
+    │   └── standards.json
     ├── references/
     │   ├── check.md
     │   ├── cnc.md
@@ -140,6 +162,7 @@ python skills/cad-modeling-standards/tests/selftest.py
     │   ├── features.md
     │   ├── inserts.md
     │   ├── modeling-patterns.md
+    │   ├── pipelines.md
     │   ├── gbt-70-1.md
     │   ├── gbt-70-2.md
     │   ├── gbt-70-3.md
@@ -156,6 +179,8 @@ python skills/cad-modeling-standards/tests/selftest.py
     │   ├── detect_env.py
     │   ├── check.py
     │   ├── check_motion.py
+    │   ├── harness.py
+    │   ├── lookup_std.py
     │   └── render_views.py
     └── tests/
         ├── selftest.py
@@ -168,7 +193,7 @@ python skills/cad-modeling-standards/tests/selftest.py
 
 版本变更见 [CHANGELOG.md](CHANGELOG.md)。
 
-- 机器可读 GB/T JSON 与常见机电外购件包络库。
+- 常见机电外购件包络库。
 - 用 FreeCAD TechDraw 自动生成 3D→2D 工程图。
 - 无头切片器 CLI 闭环验证与打印机校准档案。
 - 轻量化 FEA 与 `MechAgent-Bench`。
