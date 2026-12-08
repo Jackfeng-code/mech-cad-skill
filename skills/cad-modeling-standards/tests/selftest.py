@@ -82,9 +82,103 @@ def run(folder, names, code, token, *options, cwd_relative=False):
     return proc.stdout
 
 
+def json_case(folder, names, code, token, *options):
+    text = run(folder, names, code, token, *options)
+    print("CASE --json", *names, *options)
+    proc = subprocess.run([sys.executable, "-B", str(CHECK), *names, *options, "--json"],
+                          cwd=folder, capture_output=True, text=True)
+    result = json.loads(proc.stdout)
+    status = {0: "PASS", 1: "FAIL", 2: "REVIEW"}[code]
+    assert proc.returncode == result["exit_code"] == code, (proc.stdout, proc.stderr)
+    assert result["schema_version"] == 1 and result["status"] == status
+    assert result["inputs"] == names
+    for attribute in ("process", "material"):
+        option = "--" + attribute
+        expected = options[options.index(option) + 1] if option in options else None
+        assert result[attribute] == expected
+    lines = text.splitlines()
+    summary = lines[-1].split()
+    for field, token in zip(("checked", "unchecked"), summary[2:], strict=True):
+        assert token == field + "=" + ",".join(result[field])
+    assert [f"{item['status']} {item['detail']}" for item in result["checks"]] == [
+        line for line in lines if line.startswith(("PASS ", "FAIL ", "REVIEW "))]
+    labels = {f"{i}:{name}" for i, name in enumerate(names, 1)}
+    for item in result["checks"]:
+        assert set(item) == {"status", "target", "category", "detail", "metrics"}
+        assert item["category"] in {"geometry", "pair", "wall_measurement"}
+        assert set(item["target"]) <= labels and isinstance(item["metrics"], dict)
+    print(f"PASS JSON schema_version=1 status={status} exit={code}")
+    return result
+
+
+def json_cases(folder):
+    clear = json_case(folder, ["base.stl", "clear.stl"], 0, "gap_lower_bound_mm=2")
+    assert clear["checks"][-1]["target"] == ["1:base.stl", "2:clear.stl"]
+    assert clear["checks"][-1]["metrics"]["gap_lower_bound_mm"] == 2
+    hit = json_case(folder, ["base.stl", "hit.stl"], 1, "interference")
+    assert hit["checks"][-1]["status"] == "FAIL" and hit["checks"][-1]["category"] == "pair"
+    touch = json_case(folder, ["base.stl", "touch.stl"], 2, "near contact")
+    assert "pair_1_2_resolution" in touch["unchecked"]
+    wall = json_case(folder, ["base.stl"], 0, "measured_min_wall_mm=10",
+                     "--measure-wall", "--process", "FDM", "--material", "PLA")
+    measured = wall["checks"][-1]
+    assert measured["category"] == "wall_measurement" and measured["target"] == ["1:base.stl"]
+    assert abs(measured["metrics"]["measured_min_wall_mm"] - 10) < 1e-6
+    assert len(measured["metrics"]["at_mm"]) == 3 and "wall_extraction" in wall["checked"]
+    assert abs(measured["metrics"]["FDM_minimum_mm"] - 1.2) < 1e-9
+    print("CASE --json invalid option combination")
+    proc = subprocess.run([sys.executable, "-B", str(CHECK), "base.stl", "--json", "--process", "CNC"],
+                          cwd=folder, capture_output=True, text=True)
+    result = json.loads(proc.stdout)
+    assert proc.returncode == result["exit_code"] == 2 and result["status"] == "REVIEW"
+    assert result["checks"][0]["category"] == "arguments" and result["checked"] == []
+    print("PASS invalid option combination returned JSON, exit=2")
+    return 5
+
+
+def occlusion_case(folder):
+    if find_spec("matplotlib") is None:
+        print("SKIP occlusion pixel case: Matplotlib unavailable")
+        return 0
+    import numpy as np
+    from matplotlib.image import imread
+
+    print("CASE render_views.py sloped backing with near and hidden boards")
+    # From above, the sloping 12 mm plate covers both boards. At the near
+    # board's center its local depth is farther away, while its triangle's
+    # centroid is nearer. Sorting the faces by centroid hides the near board.
+    slope = [[(x, y, x + z / 12 - 1) for x, y, z in face] for face in cube(0, 12)]
+    write(folder / "slope.stl", slope, binary=True)
+    for name, start in (("near", 1.5), ("hidden", 7.5)):
+        board = [[(x + start, y + 1.25, z + 2.25) for x, y, z in face] for face in cube(0, 1.25)]
+        write(folder / f"{name}.stl", board, binary=True)
+    output = folder / "occlusion.png"
+    proc = subprocess.run([sys.executable, "-B", str(RENDER), "slope.stl", "near.stl",
+                           "hidden.stl", "--out", output.name], cwd=folder, capture_output=True, text=True)
+    assert proc.returncode == 0, (proc.stdout, proc.stderr)
+    image = np.rint(imread(output)[:, :, :3] * 255).astype(int)
+    top = image[:image.shape[0] // 2, image.shape[1] // 2:]
+    # The 45-degree plate gives a uniform shaded base colour in the top view.
+    rear = np.rint(np.array([88, 121, 145]) * (0.62 + 0.38 / np.sqrt(2))).astype(int)
+    ys, xs = np.where(np.max(np.abs(top - rear), axis=2) <= 1)
+    assert len(xs) > 1000
+
+    def pixel(x, y):
+        return (round(ys.max() - y / 12 * np.ptp(ys)), round(xs.min() + x / 12 * np.ptp(xs)))
+
+    row, col = pixel(2.125, 1.875)
+    assert np.allclose(top[row, col], [162, 173, 183], atol=1), top[row, col]
+    top_row, left = pixel(7.3, 2.65)
+    bottom_row, right = pixel(8.95, 1.1)
+    hidden = top[top_row:bottom_row + 1, left:right + 1]
+    assert np.all(np.abs(hidden - rear) <= 1), "Hidden board face or edge became visible"
+    print("PASS near board center is visible and hidden board has no visible edges")
+    return 1
+
+
 def step_cases(folder):
     if find_spec("build123d") is None:
-        print("SKIP 4 STEP cases: build123d unavailable")
+        print("SKIP 5 STEP cases: build123d unavailable")
         return 0
     from build123d import Solid, export_step
 
@@ -100,8 +194,16 @@ def step_cases(folder):
     run(folder, ["step-base.step", "step-clear.step"], 0, "STEP separated minimum_distance_mm=0.25")
     run(folder, ["step-base.step", "step-touch.step"], 2, "STEP contact or near contact minimum_distance_mm=0")
     unsupported = run(folder, ["step-base.step"], 2, "wall measurement only supports STL", "--measure-wall")
-    assert "measured_min_wall_mm=" not in unsupported
-    return 4
+    assert "checked=geometry_for_1 unchecked=" in unsupported and "wall_extraction" in unsupported
+    print("CASE --json malformed STEP keeps stdout parseable")
+    (folder / "invalid.step").write_text("invalid STEP fixture\n", encoding="ascii")
+    proc = subprocess.run([sys.executable, "-B", str(CHECK), "invalid.step", "--json"],
+                          cwd=folder, capture_output=True, text=True)
+    result = json.loads(proc.stdout)
+    assert result["exit_code"] == proc.returncode in (1, 2)
+    assert result["checks"][0]["category"] == "geometry"
+    print(f"PASS malformed STEP returned a JSON geometry diagnostic, exit={proc.returncode}")
+    return 5
 
 
 def detection_cases(folder):
@@ -365,7 +467,7 @@ def main():
         seam[0][0] = (x + 5e-7, y, z)
         write(folder / "seam.stl", seam, binary=True)
         run(folder, ["seam.stl"], 0, "topology_weld_mm=1e-05")
-        passed = 36 + step_cases(folder)
+        passed = 36 + json_cases(folder) + step_cases(folder) + occlusion_case(folder)
         for relative, options in (("assembly_4view.png", ()), ("nested/views/out.png", ()),
                                   ("assembly_section_y.png", ("--section", "y=5"))):
             output = folder / relative

@@ -44,6 +44,13 @@ Use the Skill to design a custom bracket, housing, or fixture, check FDM/CNC man
 
 ## Install
 
+Use the Skills CLI with Node.js. List the available skills, then install `cad-modeling-standards`.
+
+```sh
+npx skills add Jackfeng-code/mech-cad-skill --list
+npx skills add Jackfeng-code/mech-cad-skill --skill cad-modeling-standards
+```
+
 ### Manual installation
 
 Copy the complete `skills/cad-modeling-standards` folder into `~/.agents/skills/` for Codex user scope or `.agents/skills/` in the target project. From the repository root, you can also link the folder using either command below. Check any existing same-name entry before creating a link.
@@ -86,6 +93,16 @@ python skills/cad-modeling-standards/tests/selftest.py
 
 The detector can reuse a user-level cache when called without `--no-cache`. For registration options, status meanings, and delivery checks, see the [command reference](skills/cad-modeling-standards/references/check.md). The accepted v1.5.0 run passed **59/59 cases** in a standalone CAD Python, including the three STEP interference, separation, and contact cases. [Self-test log](skills/cad-modeling-standards/tests/selftest.log)
 
+## PCB assembly views
+
+The four views show the 46.6 mm enclosure and the board at their assembly positions.
+
+![PCB enclosure and board in front, top, right, and isometric views](examples/pcb-fit/assets/assembly_4view.png)
+
+The `y=0` section opens the enclosure at its center so the board and cavity edges are visible.
+
+![PCB enclosure with an open section at y=0](examples/pcb-fit/assets/assembly_section_y.png)
+
 ## Repository layout
 
 <details>
@@ -104,6 +121,8 @@ The detector can reuse a user-level cache when called without `--no-cache`. For 
 │   ├── generate.py
 │   ├── plot.py
 │   ├── assets/
+│   │   ├── assembly_4view.png
+│   │   ├── assembly_section_y.png
 │   │   ├── pcb-fit.png
 │   │   └── pcb-fit.svg
 │   └── models/  (board, tight, touch, clear in STL and STEP)

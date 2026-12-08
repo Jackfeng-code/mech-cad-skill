@@ -80,29 +80,117 @@ def feature_segments(vertex_ids, projected, normals):
                     normals[order[paired + 1] // 3])
     draw[counts == 2] = dot < np.cos(np.deg2rad(28))
     chosen = order[starts[draw]]
-    return projected[chosen[:, None] // 3, corners[chosen % 3]]
+    # Incident faces own the stroke on either side of a visible crease.
+    second = np.where(counts[draw] == 2, order[np.minimum(starts[draw] + 1, len(order) - 1)] // 3, -1)
+    incidents = np.column_stack((chosen // 3, second))
+    return projected[chosen[:, None] // 3, corners[chosen % 3]], incidents
 
 
-def draw_depth_layers(ax, projected, shaded, segments):
+def pixel_batches(counts):
+    """Yield bounded batches of primitive indices and offsets within each primitive."""
     import numpy as np
-    from matplotlib.collections import LineCollection, PolyCollection
 
-    face_depth = projected[:, :, 2].mean(axis=1)
-    edge_depth = segments[:, :, 2].mean(axis=1)
-    depth = projected[:, :, 2]
-    boundaries = np.linspace(depth.min(), depth.max(), 33)[1:-1]
-    face_order = np.argsort(face_depth, kind="stable")
-    edge_order = np.argsort(edge_depth, kind="stable")
-    face_splits = np.split(face_order, np.searchsorted(face_depth[face_order], boundaries))
-    edge_splits = np.split(edge_order, np.searchsorted(edge_depth[edge_order], boundaries))
-    # Equal zorder preserves insertion order across both types of collection.
-    for faces, edges in zip(face_splits, edge_splits):
-        if faces.size:
-            ax.add_collection(PolyCollection(projected[faces, :, :2], facecolors=shaded[faces],
-                                             edgecolors="face", linewidths=0.2, zorder=1))
-        if edges.size:
-            ax.add_collection(LineCollection(segments[edges, :, :2], colors="#1f2933",
-                                             linewidths=0.4, alpha=0.75, zorder=1), autolim=False)
+    ends = np.cumsum(counts)
+    total = int(ends[-1]) if ends.size else 0
+    for start in range(0, total, 131_072):
+        flat = np.arange(start, min(start + 131_072, total))
+        index = np.searchsorted(ends, flat, side="right")
+        yield index, flat - (ends[index] - counts[index])
+
+
+def raster_faces(triangles, width, height):
+    """Rasterize at integer pixel centers and retain the winning face per pixel."""
+    import numpy as np
+
+    z_buf = np.full(width * height, -np.inf)
+    face_buf = np.full(width * height, -1, dtype=np.intp)
+    a = triangles[:, 0]
+    ab, ac = triangles[:, 1] - a, triangles[:, 2] - a
+    area = ab[:, 0] * ac[:, 1] - ab[:, 1] * ac[:, 0]
+    low = np.maximum(np.ceil(triangles[:, :, :2].min(axis=1)).astype(int), 0)
+    high = np.minimum(np.floor(triangles[:, :, :2].max(axis=1)).astype(int), (width - 1, height - 1))
+    sizes = (high - low + 1).clip(min=0)
+    counts = np.prod(sizes, axis=1)
+    counts[area == 0] = 0
+    for face, offset in pixel_batches(counts):
+        x = low[face, 0] + offset % sizes[face, 0]
+        y = low[face, 1] + offset // sizes[face, 0]
+        dx, dy = x - a[face, 0], y - a[face, 1]
+        u = (dx * ac[face, 1] - dy * ac[face, 0]) / area[face]
+        v = (ab[face, 0] * dy - ab[face, 1] * dx) / area[face]
+        inside = (u >= -1e-10) & (v >= -1e-10) & (u + v <= 1 + 1e-10)
+        face = face[inside]
+        pixel = y[inside] * width + x[inside]
+        depth = a[face, 2] + u[inside] * ab[face, 2] + v[inside] * ac[face, 2]
+        face_buf[pixel[depth > z_buf[pixel]]] = -1
+        np.maximum.at(z_buf, pixel, depth)
+        nearest = depth == z_buf[pixel]
+        np.maximum.at(face_buf, pixel[nearest], face[nearest])
+    return z_buf, face_buf
+
+
+def raster_edges(segments, incidents, z_buf, face_buf, width, height, bias):
+    """Sample a narrow stroke along each segment and depth-test its coverage."""
+    import numpy as np
+
+    opacity = np.zeros_like(z_buf)
+    start = segments[:, 0]
+    delta = segments[:, 1] - start
+    lengths_squared = (delta[:, :2] ** 2).sum(axis=1)
+    steps = np.maximum(np.ceil(2 * np.abs(delta[:, :2]).max(axis=1)).astype(int), 1)
+    neighbors = np.array([[0, 0], [1, 0], [0, 1], [1, 1]])
+    for edge, offset in pixel_batches(steps + 1):
+        sample = start[edge, :2] + (offset / steps[edge])[:, None] * delta[edge, :2]
+        pixels = (np.floor(sample).astype(int)[:, None, :] + neighbors).reshape(-1, 2)
+        edge = np.repeat(edge, len(neighbors))
+        on_screen = np.all((pixels >= 0) & (pixels < (width, height)), axis=1)
+        xy, edge = pixels[on_screen], edge[on_screen]
+        direction = delta[edge, :2]
+        relative = xy - start[edge, :2]
+        along = np.divide((relative * direction).sum(axis=1), lengths_squared[edge],
+                          out=np.zeros(len(edge)), where=lengths_squared[edge] > 0).clip(0, 1)
+        distance = np.linalg.norm(relative - along[:, None] * direction, axis=1)
+        alpha = (1.05 - distance).clip(0, 0.75)
+        pixel = xy[:, 1] * width + xy[:, 0]
+        depth = start[edge, 2] + along * delta[edge, 2]
+        # On its own near face, a stroke spans pixels on either side of the true edge.
+        # Elsewhere use the same depth buffer as the surfaces to hide back edges.
+        own_face = np.any(incidents[edge] == face_buf[pixel, None], axis=1)
+        visible = own_face | (depth + bias >= z_buf[pixel])
+        np.maximum.at(opacity, pixel[visible], alpha[visible])
+    return opacity
+
+
+def draw_depth_layers(ax, projected, shaded, segments, incidents):
+    import numpy as np
+
+    xmin, xmax = ax.get_xlim()
+    ymin, ymax = ax.get_ylim()
+    bounds = ax.get_window_extent()
+    width, height = max(1, round(bounds.width)), max(1, round(bounds.height))
+    origin = np.array([xmin, ymin])
+    scale = np.array([width / (xmax - xmin), height / (ymax - ymin)])
+    # Center depth about the part so the bias depends on its size, not its datum.
+    depth_origin = projected[:, :, 2].min()
+
+    def to_pixels(vertices):
+        pixels = vertices.copy()
+        pixels[..., :2] = (vertices[..., :2] - origin) * scale - 0.5
+        pixels[..., 2] -= depth_origin
+        return pixels
+
+    z_buf, face_buf = raster_faces(to_pixels(projected), width, height)
+    color_buf = np.empty((height * width, 3))
+    color_buf[:] = ax.get_facecolor()[:3]
+    filled = face_buf >= 0
+    color_buf[filled] = shaded[face_buf[filled]]
+    bias = max(1e-9, np.ptp(projected[:, :, 2]) * 1e-9)
+    opacity = raster_edges(to_pixels(segments), incidents, z_buf, face_buf, width, height, bias)
+    edged = opacity > 0
+    stroke = np.array([31, 41, 51]) / 255
+    color_buf[edged] += opacity[edged, None] * (stroke - color_buf[edged])
+    image = np.rint(color_buf.reshape(height, width, 3) * 255).astype(np.uint8)
+    ax.imshow(image, extent=(xmin, xmax, ymin, ymax), origin="lower", interpolation="nearest", zorder=1)
 
 
 def render(parts, out, section=None):
@@ -144,8 +232,9 @@ def render(parts, out, section=None):
     cols = min(4, count)
     legend_rows = (count + cols - 1) // cols
     height = 8 + 0.34 * legend_rows
-    fig, axes = plt.subplots(2, 2, figsize=(11, height))
+    fig, axes = plt.subplots(2, 2, figsize=(11, height), dpi=160)
     try:
+        layers = []
         for ax, (title, right, up, xlabel, ylabel) in zip(axes.flat, views):
             right = np.asarray(right, dtype=float)
             up = np.asarray(up, dtype=float)
@@ -159,8 +248,9 @@ def render(parts, out, section=None):
             projected = visible_faces @ np.column_stack((right, up, toward_camera))
             intensity = 0.62 + 0.38 * np.abs(visible_normals @ toward_camera)
             shaded = visible_colors * intensity[:, None]
-            segments = feature_segments(vertex_ids[mask], projected, visible_normals)
-            draw_depth_layers(ax, projected, shaded, segments)
+            segments, incidents = feature_segments(vertex_ids[mask], projected, visible_normals)
+            layers.append((ax, projected, shaded, segments, incidents))
+            ax.update_datalim(projected[:, :, :2].reshape(-1, 2))
             ax.autoscale_view()
             ax.set_aspect("equal")
             ax.set_title(title + suffix)
@@ -173,6 +263,9 @@ def render(parts, out, section=None):
                    for i, ((path, _), color) in enumerate(zip(parts, palette), 1)]
         fig.legend(handles=handles, loc="lower center", ncols=cols, frameon=False)
         fig.tight_layout(rect=(0, (0.26 * legend_rows + 0.15) / height, 1, 1))
+        for layer in layers:
+            layer[0].apply_aspect()
+            draw_depth_layers(*layer)
         Path(out).parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(out, format="png", dpi=160)
     finally:

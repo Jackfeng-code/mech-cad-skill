@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added per-pixel depth testing for STL faces and feature edges, plus PCB assembly and section previews.
+- Added `check.py --json` with versioned check records, numeric measurements, and the existing exit codes.
+- Added Skills CLI installation commands to the English and Chinese READMEs.
+
 ## v1.5.1
 
 - Added a reproducible PCB enclosure fit demo with STL and STEP fixtures covering interference, contact, and clearance.

@@ -44,6 +44,13 @@ PASS 1:clear.stl <> 2:board.stl STL separated, narrow phase clear
 
 ## 安装
 
+有 Node.js 时，可用 Skills CLI 先查看可用技能，再安装 `cad-modeling-standards`。
+
+```sh
+npx skills add Jackfeng-code/mech-cad-skill --list
+npx skills add Jackfeng-code/mech-cad-skill --skill cad-modeling-standards
+```
+
 ### 手动安装
 
 在 Codex 中，可将完整的 `skills/cad-modeling-standards` 复制到用户级 `~/.agents/skills/` 或目标项目的 `.agents/skills/`。也可从仓库根目录执行以下命令建立链接，已有同名项时先核对其指向。
@@ -86,6 +93,16 @@ python skills/cad-modeling-standards/tests/selftest.py
 
 探测脚本省略 `--no-cache` 时可使用用户级缓存。登记方式、状态判据和交付流程见[命令参考](skills/cad-modeling-standards/references/check.md)。v1.5.0 已在独立 CAD Python 中通过 **59/59** 项回归，包括 STEP 干涉、分离和接触用例。[完整日志](skills/cad-modeling-standards/tests/selftest.log)
 
+## PCB 装配预览
+
+四视图展示 46.6 mm 内腔外壳与电路板的实际装配位置。
+
+![PCB 外壳与电路板的主视图、俯视图、右视图和等轴测图](examples/pcb-fit/assets/assembly_4view.png)
+
+沿外壳中心 `y=0` 剖切后，可查看板面和内腔切边。
+
+![沿 y=0 剖切的 PCB 外壳与电路板四视图](examples/pcb-fit/assets/assembly_section_y.png)
+
 ## 仓库结构
 
 <details>
@@ -104,6 +121,8 @@ python skills/cad-modeling-standards/tests/selftest.py
 │   ├── generate.py
 │   ├── plot.py
 │   ├── assets/
+│   │   ├── assembly_4view.png
+│   │   ├── assembly_section_y.png
 │   │   ├── pcb-fit.png
 │   │   └── pcb-fit.svg
 │   └── models/  （board、tight、touch、clear 各有 STL 和 STEP）

@@ -50,6 +50,35 @@ python tests/selftest.py
 - 0 PASS 表示已执行项通过，1 FAIL 表示干涉、声明违规或模型错误，2 REVIEW 表示接触、疑点、缺能力或参数错误。失败优先，保留所有逐项记录。RESULT 的 checked 列出执行项，unchecked 列出跳过、无法判定或能力范围外的项目。预期过盈仍会报告干涉，按设计清单人工复核。
 - 不覆盖自交穷举、内部空腔真实性、可证明的全局最小壁厚、实际强度、连续扫掠及公差全组合。单件通过不代表装配通过。分别验证装入路径、极限姿态和中间位置，离散采样无法排除采样点间碰撞。
 
+### JSON 报告
+
+```sh
+python scripts/check.py body.stl cover.stl --json
+python scripts/check.py bracket.stl --measure-wall --process FDM --material PETG --json
+```
+
+`--json` 将一份 UTF-8 兼容的 JSON 对象写入 stdout，诊断消息另写 stderr。退出码仍为 0 PASS、1 FAIL、2 REVIEW。参数错误也会返回 REVIEW 报告。省略 `--json` 时沿用文本输出。
+
+- `schema_version` 固定为 `1`。`status` 与 `exit_code` 为总判定。`inputs` 按参数顺序记录路径，`process` 和 `material` 未指定时为 `null`。
+- `checks` 按执行顺序保留每项判定。`target` 是带输入序号的文件名数组，全局规则用空数组。`category` 标识检查类型，`detail` 提供可读说明。`metrics` 按检查类型携带测量值或限值，无数据时为空对象。
+- `checked` 和 `unchecked` 是与文本模式 `RESULT` 含义一致的已排序字符串数组。仅参数或依赖诊断时，两数组为空。
+
+下方是 `checks` 中一条壁厚记录。
+
+```json
+{
+  "status": "PASS",
+  "target": ["1:bracket.stl"],
+  "category": "wall_measurement",
+  "detail": "1:bracket.stl measured_min_wall_mm=1.6 at_mm=(2, 3, 0) FDM_minimum_mm=1.2",
+  "metrics": {
+    "measured_min_wall_mm": 1.6,
+    "at_mm": [2, 3, 0],
+    "FDM_minimum_mm": 1.2
+  }
+}
+```
+
 ## STL 壁厚抽检
 
 ```sh
@@ -66,7 +95,7 @@ python scripts/check.py bracket.stl --measure-wall --process FDM --material PETG
 
 `render_views.py` 通过 NumPy 与 Matplotlib 的 Agg 后端输出主视图、俯视图、右视图和等轴测图。前三个视图分别从 −Y、+Z、+X 观察，仅显示投影平面坐标。输入 STL 须使用相同的装配坐标和 mm，零件颜色对应文件图例。输入路径优先查当前目录，再回退到 Skill 根目录。相对输出路径写入当前目录。缺少绘图库时提示并返回 2。
 
-随逐件 STL 一同交付总装配文件（引擎支持时）和四视图 PNG。四视图采用三角面深度排序，复杂遮挡或相交区域以 CAD 视图和几何检查结果复核。
+随逐件 STL 一同交付总装配文件（引擎支持时）和四视图 PNG。四视图逐像素比较三角面深度，只显示可见表面和特征边。干涉判定仍以几何检查结果为准。
 
 复杂腔体、螺纹啮合或嵌套配合可运行 `python scripts/render_views.py body.stl cover.stl --out assembly_section_y.png --section y=0` 额外出图。按剖切平面精确裁剪保留指定一侧，`y=0` 保留 y≥0，`-z=45` 保留 z≤45，切口保持开放。
 
