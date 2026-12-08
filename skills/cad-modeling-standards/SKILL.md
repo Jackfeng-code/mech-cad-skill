@@ -1,11 +1,11 @@
 ---
 name: cad-modeling-standards
 description: >-
-  设计、修改或审查可制造的机械零件与装配体时使用，涵盖参数化建模、GB/T 标准件、FDM 和 CNC 工艺、装配配合及 STEP/STL 自检。不适用于纯视觉渲染或游戏美术建模。
-  Triggers include manufacturable 3D CAD with build123d, CadQuery or FreeCAD, FDM/CNC DFM, GB/T & metric fasteners, STEP/STL interference & wall-thickness check, and 4-view section.
+  设计、修改或审查可制造的机械零件与装配体时使用，涵盖参数化建模、公制 GB/T 与 ISO 标准件及配合、FDM 和 CNC 工艺、装配配合及 STEP/STL 自检。不适用于纯视觉渲染或游戏美术建模。
+  Triggers include manufacturable 3D CAD with build123d, CadQuery or FreeCAD, FDM/CNC DFM, metric GB/T & ISO fasteners and fits, STEP/STL interference & wall-thickness check, and 4-view section.
 ---
 
-# 三维建模工程规范 v1.5
+# 三维建模工程规范 v1.6 · 公制 GB/T & ISO
 
 ## 开工条件
 
@@ -17,11 +17,11 @@ description: >-
 建模前逐件声明 `目标工艺 | 材料及牌号 | 单位 mm | 右手系及基准 | 构建方向或装夹方向 | 载荷与运动 | 配合目标`。优先沿用已知条件。缺工艺或材料时，先询问并暂停实体定型，可先列参数和风险。用户授权默认时用 FDM + PLA，PETG 单独标定。打印默认沿 +Z 逐层构建，记录装配到打印的变换。
 
 - FDM 读 [打印规则](references/fdm.md)，SLA/SLS 只用其中的差异速查。
-- CNC 读 [加工规则](references/cnc.md) 和 [GB/T 1800.2](references/gbt-1800-2.md)。切换时清零打印补偿，按功能重选公差带、刀具和装夹，再生成并复检所有关联件。混合装配逐界面核算两侧极限。
+- CNC 读 [加工规则](references/cnc.md) 和 [GB/T 1800.2 / ISO 286-2](references/gbt-1800-2.md)。切换时清零打印补偿，按功能重选公差带、刀具和装夹，再生成并复检所有关联件。混合装配逐界面核算两侧极限。
 
 ### 2D 工程图或草图
 
-- 默认按 GB/T 第一视角解读，图面注明第三视角时从其标注。先输出主基准、外包络、关键孔／槽／螺纹与公差及存疑标注的读图清单，核对尺寸链闭合后建模。
+- 优先按图面投影标注解读，缺标注时以第一视角作读图起点并记录疑点。先输出主基准、外包络、关键孔／槽／螺纹与公差及存疑标注的读图清单，核对尺寸链闭合后建模。
 - 按图复刻采用图面名义尺寸，工艺风险单独记录。仅当用户明确要求转工艺打样、改型或正向设计，才施加工艺补偿并逐项列明改动。
 - 复杂腔体或剖面复刻件须用 `scripts/render_views.py --section` 输出与原图同视角的剖视图，按图面方向和剖面位置逐项复核凸台、筋、孔槽等特征后交付。
 
@@ -30,7 +30,7 @@ description: >-
 涉及骨架派生、布尔失效、特征树或复杂机构时，按需查阅[建模实操范式](references/modeling-patterns.md)。
 
 1. 先建独立组件、装配坐标和自由度。由主基准面 A、中心轴 B 和定向特征 C 派生孔阵列、止口与配合面。例 `x_i = x_B + (i - (n-1)/2) * pitch`。
-2. 优先选现成 GB/T 件。能采购紧固、旋转或滑动导向、定位件时，禁止自造塑料螺纹或非标转轴。按载荷选型后尽量统一 M2/M2.5/M3/M4/M5 等直径、工具与长度档。
+2. 优先选所用标准体系的现成公制件。能采购紧固、旋转或滑动导向、定位件时，禁止自造塑料螺纹或非标转轴。按载荷选型后尽量统一 M2/M2.5/M3/M4/M5 等直径、工具与长度档。
 3. 分开保存名义值、实测值、功能间隙和工艺补偿。例如 `OD_nom=22.0`、`c_rad=0.15` 为单边试配示例，`D_model=OD_ref+2*c_rad+delta_D`，记录 OD_ref 的来源。切片器与模型只补偿一次。
 4. 先做主实体、承载路径与功能接口，再做根部结构圆角和筋，复核后续孔槽切除的净截面。最后处理非配合外露边的修饰圆角或倒角。保护轴肩、基准和密封面，贴床边优先 45° 倒角。
 5. 查悬臂根部、孔边剩余实体、薄壁大平面和截面突变。按力流加宽根部、移孔、加筋或渐变过渡，复查工具与运动空间。
@@ -39,12 +39,14 @@ description: >-
 
 已知本轮涉及多个相互独立的标准时，可并行批量读取相关表，再按配合关系交叉核对。
 
-仅将 GB/T 作为标准件和机加工配合的规范依据。表头 `[待核验]` 覆盖整表，限初选。出图采购前核对现行标准原文、适用范围、表号和极限尺寸，记录证据，未核项不得宣称合规。
+- 用户显式指定的标准体系优先，语言只决定默认值。未指定时，中文输入采用 GB/T 标号与尺寸，英文输入采用 ISO 及适用的公制 DIN 标号与尺寸。
+- 遇尺寸差异，按所选体系和版次取值并注明差异，例如 GB/T 152.3 与 DIN 974-1 配 ISO 4762 的柱形沉孔。图纸及 BOM 记录实际使用的标准号和版次。
+- 常用公制标准尺寸已完成交叉核对。正式出图、关键配合与采购前仍须结合企业标准或供方规格复核。热熔螺母、MR 轴承等商品件按供方图选型，禁止为其编造 GB/T 或 ISO 编号。
 
-- 螺钉 [70.1](references/gbt-70-1.md)、[70.2](references/gbt-70-2.md)、[70.3](references/gbt-70-3.md)，螺母 [6170](references/gbt-6170.md)，垫圈 [97.1](references/gbt-97-1.md)。
-- 过孔 [5277](references/gbt-5277.md)，锥形沉孔 [152.2](references/gbt-152-2.md)，柱形沉孔 [152.3](references/gbt-152-3.md)。
-- 轴承 [276](references/gbt-276.md)，圆柱销 [119.1](references/gbt-119-1.md)、[119.2](references/gbt-119-2.md)。商品代号须核对供方图。
-- 按[特征库](references/features.md)构造接口。[热熔铜螺母](references/inserts.md)按现货实测选，禁止编造国标。
+- 螺钉 [70.1 / ISO 4762](references/gbt-70-1.md)、[70.2 / ISO 7380-1](references/gbt-70-2.md)、[70.3 / ISO 10642](references/gbt-70-3.md)，螺母 [6170 / ISO 4032](references/gbt-6170.md)，垫圈 [97.1 / ISO 7089](references/gbt-97-1.md)。
+- 过孔 [5277 / ISO 273](references/gbt-5277.md)，锥形沉孔 [152.2 / DIN 74 / ISO 15065](references/gbt-152-2.md)，柱形沉孔 [152.3 / DIN 974-1](references/gbt-152-3.md)。
+- 轴承 [276 / ISO 15](references/gbt-276.md)，圆柱销 [119.1 / ISO 2338](references/gbt-119-1.md)、[119.2 / ISO 8734](references/gbt-119-2.md)。
+- 按[特征库](references/features.md)构造接口。[热熔铜螺母](references/inserts.md)按现货实测及试片选型。
 
 ## 装配与拆卸 DFA
 
@@ -66,7 +68,7 @@ FDM 数值为 PLA/PETG、0.4 喷嘴、0.4 线宽、0.2 层高的试样起点。�
 
 ## Critical Anti-patterns
 
-禁止用魔法数字拼坐标、合并运动件、靠螺栓过孔定位、多紧销或多基准互锁、用大量重叠布尔体掩盖零厚度、全边圆角侵入配合面、半径与直径补偿混用、给商品件虚构国标、将包围盒相交直接判作穿透。
+禁止用魔法数字拼坐标、合并运动件、靠螺栓过孔定位、多紧销或多基准互锁、用大量重叠布尔体掩盖零厚度、全边圆角侵入配合面、半径与直径补偿混用、给商品件虚构标准编号、将包围盒相交直接判作穿透。
 
 ## 自检 Checklist
 
@@ -76,7 +78,7 @@ FDM 数值为 PLA/PETG、0.4 喷嘴、0.4 线宽、0.2 层高的试样起点。�
 
 ### 正式交付
 
-正式交付、外发加工或用户要求完整评审时，执行全套 DFA 审查，逐项追溯 `[待核验]`，按[六列表模板](references/check.md#命名与报告)记录证据和复测。
+正式交付、外发加工或用户要求完整评审时，执行全套 DFA 审查，逐项复核所用标准、版次与极限尺寸，按[六列表模板](references/check.md#命名与报告)记录证据和复测。
 
 ### 共用验收
 

@@ -5,6 +5,7 @@
 - Added per-pixel depth testing for STL faces and feature edges, plus PCB assembly and section previews.
 - Added `check.py --json` with versioned check records, numeric measurements, and the existing exit codes.
 - Added Skills CLI installation commands to the English and Chinese READMEs.
+- Added metric GB/T and ISO/DIN selection to the skill, including language-based defaults, cross-references and counterbore differences across the existing 12 tables, and supplier-based heat-set insert examples.
 
 ## v1.5.1
 

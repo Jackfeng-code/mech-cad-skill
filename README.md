@@ -24,7 +24,7 @@ PASS 1:clear.stl <> 2:board.stl STL separated, narrow phase clear
 
 The demo exits with code 0 when all three decisions match. Run it with `--step` in a build123d or CadQuery environment to verify the STEP measurements.
 
-- **GB/T and metric** with standard fasteners, mm, right-handed coordinates, and +Z as the default print direction.
+- **Metric (GB/T & ISO)** fasteners and fits, with relevant metric DIN references. An explicit standard choice takes priority. Otherwise Chinese requests default to GB/T, and English requests default to ISO and applicable DIN. Geometry uses mm, right-handed coordinates, and +Z as the default print direction.
 - **Headless visual QA** with four-view PNGs and plane-clipped views via `--section`.
 
 ## When to use
@@ -40,7 +40,7 @@ Use the Skill to design a custom bracket, housing, or fixture, check FDM/CNC man
 
 - Complex castings with multiple section views still need manual review in CAD. Section PNGs support visual inspection, with open cut surfaces. Automatic 2D drawing generation and FEA strength analysis remain on the roadmap.
 - STEP checks require an available backend. STL interference checks are subject to geometry and candidate-pair limits. Ray casting reports the thinnest sampled span between roughly opposing faces and may miss narrow regions.
-- **All GB/T reference tables carry `[待核验]` (verification pending).** Check against the official standard before issuing drawings or purchasing parts.
+- The cross-checked metric tables identify the applicable standards and dimensional differences. Verify company requirements or supplier specifications before issuing drawings, specifying critical fits, or purchasing parts.
 
 ## Install
 
