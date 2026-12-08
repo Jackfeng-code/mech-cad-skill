@@ -296,10 +296,19 @@ def main():
         write(folder / "tetra.stl", faces)
         write(folder / "opposite.stl", [[tuple(10 - x for x in v) for v in reversed(f)] for f in faces])
         write(folder / "two.stl", cube(0) + cube(12))
-        run(folder, ["base.stl", "hit.stl"], 1, "interference shared_ball_radius_mm=1")
+        # Match the diagnostics from the backend selected by check.py.
+        try:
+            from scipy.optimize import linprog
+        except ImportError:
+            hit_reason = "STL interference"
+            separated_reason = "STL separated, narrow phase clear"
+        else:
+            hit_reason = "interference shared_ball_radius_mm=1"
+            separated_reason = "convex separated"
+        run(folder, ["base.stl", "hit.stl"], 1, hit_reason)
         run(folder, ["base.stl", "clear.stl"], 0, "gap_lower_bound_mm=2")
         run(folder, ["base.stl", "touch.stl"], 2, "near contact")
-        run(folder, ["tetra.stl", "opposite.stl"], 0, "convex separated")
+        run(folder, ["tetra.stl", "opposite.stl"], 0, separated_reason)
         run(folder, ["open.stl"], 1, "open, nonmanifold")
         run(folder, ["two.stl", "hit.stl"], 1, "multiple disconnected shells=2")
         run(folder, ["base.stl"], 1, "FAIL declared wall", "--process", "FDM", "--material",

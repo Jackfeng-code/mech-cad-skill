@@ -2,10 +2,29 @@
 
 # CAD Modeling Standards
 
-An engine-agnostic [Agent Skill](https://agentskills.io/specification) for designing custom mechanical parts from scratch and reviewing 3D reproductions of 2D engineering drawings. It helps AI-generated designs go from CAD to parts you can print, machine, and fit together on the first assembly.
+[![CI](https://github.com/Jackfeng-code/mech-cad-skill/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Jackfeng-code/mech-cad-skill/actions/workflows/ci.yml)
+
+**Catch assembly clashes and thin walls in AI-generated parts before you print or machine them.** This [Agent Skill](https://agentskills.io/specification) checks STEP/STL assemblies for interference and samples wall thickness on closed, single-shell STL parts.
+
+![PCB fit in three enclosure widths, showing interference, contact, and clearance](examples/pcb-fit/assets/pcb-fit.png)
+
+The same 46 mm board overlaps the walls of a 45.6 mm cavity by **19.2 mm³**. In a 46.0 mm cavity it touches both sides and needs review. A 46.6 mm cavity leaves a **0.30 mm** minimum gap. The drawing shows nominal geometry, and the measurements come from the STEP check.
+
+From the repository root, reproduce all three decisions using the bundled STL files with Python and NumPy.
+
+```sh
+python examples/pcb-fit/demo.py
+```
+
+```text
+FAIL 1:tight.stl <> 2:board.stl STL interference, transverse triangle crossing
+REVIEW 1:touch.stl <> 2:board.stl STL contact or ambiguous boundary intersection
+PASS 1:clear.stl <> 2:board.stl STL separated, narrow phase clear
+```
+
+The demo exits with code 0 when all three decisions match. Run it with `--step` in a build123d or CadQuery environment to verify the STEP measurements.
 
 - **GB/T and metric** with standard fasteners, mm, right-handed coordinates, and +Z as the default print direction.
-- **Deterministic geometry checks** for STEP/STL interference, plus ray-cast wall-thickness sampling on closed, single-shell STL parts.
 - **Headless visual QA** with four-view PNGs and plane-clipped views via `--section`.
 
 ## When to use
@@ -19,11 +38,13 @@ Use the Skill to design a custom bracket, housing, or fixture, check FDM/CNC man
 
 ### Limits
 
-- Complex castings with multiple section views still need manual review in CAD. Section PNGs support visual inspection, with open cut surfaces. Automatic 2D drawing generation and FEA strength analysis are outside v1.5.0.
+- Complex castings with multiple section views still need manual review in CAD. Section PNGs support visual inspection, with open cut surfaces. Automatic 2D drawing generation and FEA strength analysis remain on the roadmap.
 - STEP checks require an available backend. STL interference checks are subject to geometry and candidate-pair limits. Ray casting reports the thinnest sampled span between roughly opposing faces and may miss narrow regions.
 - **All GB/T reference tables carry `[待核验]` (verification pending).** Check against the official standard before issuing drawings or purchasing parts.
 
 ## Install
+
+### Manual installation
 
 Copy the complete `skills/cad-modeling-standards` folder into `~/.agents/skills/` for Codex user scope or `.agents/skills/` in the target project. From the repository root, you can also link the folder using either command below. Check any existing same-name entry before creating a link.
 
@@ -48,7 +69,7 @@ ln -s "$(pwd -P)/skills/cad-modeling-standards" "$HOME/.agents/skills/"
 
 </details>
 
-In Codex, invoke `$cad-modeling-standards`. For another compatible client, use its Skill import location. See the [Codex skill directory guide](https://developers.openai.com/api/reference/cli).
+In Codex, invoke `$cad-modeling-standards`. For another compatible client, use its Skill import location. See the [Codex Skills guide](https://developers.openai.com/codex/skills).
 
 ## Quick commands
 
@@ -65,31 +86,27 @@ python skills/cad-modeling-standards/tests/selftest.py
 
 The detector can reuse a user-level cache when called without `--no-cache`. For registration options, status meanings, and delivery checks, see the [command reference](skills/cad-modeling-standards/references/check.md). The accepted v1.5.0 run passed **59/59 cases** in a standalone CAD Python, including the three STEP interference, separation, and contact cases. [Self-test log](skills/cad-modeling-standards/tests/selftest.log)
 
-## View gallery
-
-Preview slots for future renders.
-
-<!-- Replace with live Markdown images after adding the corresponding files:
-![Rotary assembly four-view render](docs/assets/rotary_4view.png)
-![Gate valve section render](docs/assets/gate_valve_section.png)
--->
-
-| Planned preview | Asset to add |
-| --- | --- |
-| Rotary assembly in four views | `docs/assets/rotary_4view.png` |
-| Gate valve section | `docs/assets/gate_valve_section.png` |
-
 ## Repository layout
 
 <details>
-<summary>Complete directory tree</summary>
+<summary>Repository tree</summary>
 
 ```text
 .
+├── .github/workflows/ci.yml
 ├── .gitignore
+├── CHANGELOG.md
 ├── LICENSE
 ├── README.md
 ├── README_CN.md
+├── examples/pcb-fit/
+│   ├── demo.py
+│   ├── generate.py
+│   ├── plot.py
+│   ├── assets/
+│   │   ├── pcb-fit.png
+│   │   └── pcb-fit.svg
+│   └── models/  (board, tight, touch, clear in STL and STEP)
 └── skills/cad-modeling-standards/
     ├── SKILL.md
     ├── agents/
@@ -126,9 +143,7 @@ Preview slots for future renders.
 
 ## Roadmap
 
-**v1.5.0 complete** — Quick prototyping and formal delivery modes, drawing reconstruction QA, modeling patterns, STEP/STL interference checks, sampled STL wall thickness, and headless four-view and section rendering.
-
-**Planned**
+See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 - `check_motion.py` for standardized motion swept-volume checks.
 - Machine-readable GB/T JSON and envelope models for commonly purchased electromechanical components.

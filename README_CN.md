@@ -2,10 +2,29 @@
 
 # 三维建模工程规范
 
-面向非标机械正向设计和 2D 图纸复刻验收的建模引擎无关 [Agent Skill](https://agentskills.io/specification)。帮助 AI 生成的零件真正能打印、能加工，提高首次装配成功率。
+[![CI](https://github.com/Jackfeng-code/mech-cad-skill/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Jackfeng-code/mech-cad-skill/actions/workflows/ci.yml)
+
+**在打印或加工前，自动查出 AI 生成零件的装配干涉和薄壁。** 这个 [Agent Skill](https://agentskills.io/specification) 支持 STEP/STL 装配干涉检查，以及闭合单壳 STL 壁厚抽检。
+
+![同一块电路板在三种内腔宽度下分别出现干涉、接触和间隙](examples/pcb-fit/assets/pcb-fit.png)
+
+同一块宽 46 mm 的电路板装入 45.6 mm 内腔时，干涉体积为 **19.2 mm³**。内腔宽 46.0 mm 时，两侧刚好接触，需复核。内腔宽 46.6 mm 时，最小间隙为 **0.30 mm**。图示按名义尺寸绘制，测量值来自 STEP 检查。
+
+在仓库根目录运行以下命令，用自带的 STL 文件复现三种判定。只需 Python 和 NumPy。
+
+```sh
+python examples/pcb-fit/demo.py
+```
+
+```text
+FAIL 1:tight.stl <> 2:board.stl STL interference, transverse triangle crossing
+REVIEW 1:touch.stl <> 2:board.stl STL contact or ambiguous boundary intersection
+PASS 1:clear.stl <> 2:board.stl STL separated, narrow phase clear
+```
+
+三种判定全部符合预期时，示例退出码为 0。在 build123d 或 CadQuery 环境中加上 `--step` 可复核 STEP 测量值。
 
 - **GB/T 与公制**。优先采用标准紧固件，默认 mm、右手坐标系和 +Z 打印构建方向。
-- **可重复的几何检查**。检查 STEP/STL 干涉，并用射线抽检闭合单壳 STL 的壁厚。
 - **无界面出图**。生成装配四视图 PNG，支持用 `--section` 按平面精确裁剪出剖视图。
 
 ## 适用场景
@@ -19,11 +38,13 @@
 
 ### 能力边界
 
-- 复杂多剖视铸件仍需在 CAD 中人工复核。剖切 PNG 用于视觉验收，切口保持开放。v1.5.0 暂不含自动 2D 出图和 FEA 强度分析。
+- 复杂多剖视铸件仍需在 CAD 中人工复核。剖切 PNG 用于视觉验收，切口保持开放。自动 2D 出图和 FEA 强度分析仍在规划中。
 - STEP 需要可用后端。STL 干涉检查受几何和候选面数预算限制。壁厚抽检仅给出近似反向壁之间的采样最小值，可能漏掉极窄薄区。
 - **所有 GB/T 参考表均带 `[待核验]` 标记。** 出图或采购前须核实现行标准正式原文。
 
 ## 安装
+
+### 手动安装
 
 在 Codex 中，可将完整的 `skills/cad-modeling-standards` 复制到用户级 `~/.agents/skills/` 或目标项目的 `.agents/skills/`。也可从仓库根目录执行以下命令建立链接，已有同名项时先核对其指向。
 
@@ -48,7 +69,7 @@ ln -s "$(pwd -P)/skills/cad-modeling-standards" "$HOME/.agents/skills/"
 
 </details>
 
-在 Codex 中输入 `$cad-modeling-standards` 调用。其他兼容客户端使用各自的技能导入位置。参见 [Codex 技能目录说明](https://developers.openai.com/api/reference/cli)。
+在 Codex 中输入 `$cad-modeling-standards` 调用。其他兼容客户端使用各自的技能导入位置。参见 [Codex Skills 文档](https://developers.openai.com/codex/skills)。
 
 ## 快速命令
 
@@ -65,20 +86,6 @@ python skills/cad-modeling-standards/tests/selftest.py
 
 探测脚本省略 `--no-cache` 时可使用用户级缓存。登记方式、状态判据和交付流程见[命令参考](skills/cad-modeling-standards/references/check.md)。v1.5.0 已在独立 CAD Python 中通过 **59/59** 项回归，包括 STEP 干涉、分离和接触用例。[完整日志](skills/cad-modeling-standards/tests/selftest.log)
 
-## 效果展示
-
-预留实测渲染图位置。
-
-<!-- 补齐下列文件后，将占位改为可见 Markdown 图片：
-![回转装配四视图](docs/assets/rotary_4view.png)
-![闸阀装配剖切图](docs/assets/gate_valve_section.png)
--->
-
-| 待展示效果 | 图片路径 |
-| --- | --- |
-| 回转装配四视图 | `docs/assets/rotary_4view.png` |
-| 闸阀装配剖切图 | `docs/assets/gate_valve_section.png` |
-
 ## 仓库结构
 
 <details>
@@ -86,10 +93,20 @@ python skills/cad-modeling-standards/tests/selftest.py
 
 ```text
 .
+├── .github/workflows/ci.yml
 ├── .gitignore
+├── CHANGELOG.md
 ├── LICENSE
 ├── README.md
 ├── README_CN.md
+├── examples/pcb-fit/
+│   ├── demo.py
+│   ├── generate.py
+│   ├── plot.py
+│   ├── assets/
+│   │   ├── pcb-fit.png
+│   │   └── pcb-fit.svg
+│   └── models/  （board、tight、touch、clear 各有 STL 和 STEP）
 └── skills/cad-modeling-standards/
     ├── SKILL.md
     ├── agents/
@@ -126,9 +143,7 @@ python skills/cad-modeling-standards/tests/selftest.py
 
 ## 路线图
 
-**v1.5.0 已完成** · 快速打样与正式交付模式、读图复刻验收、建模实操范式、STEP/STL 干涉检查、STL 壁厚抽检、无界面四视图与剖切。
-
-**后续规划**
+版本变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 - `check_motion.py` 标准化运动扫掠校验。
 - 机器可读 GB/T JSON 与常见机电外购件包络库。
