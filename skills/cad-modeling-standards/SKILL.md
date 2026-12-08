@@ -85,6 +85,7 @@ FDM 数值为 PLA/PETG、0.4 喷嘴、0.4 线宽、0.2 层高的试样起点。�
 - [ ] 记录逐件工艺、材料、基准、参数来源、规格和待核项。改变关键参数后重新生成并核对关联孔位。
 - [ ] 核对壁厚、悬空、层向或刀路、刀具半径和装夹，记录最薄处与对应阈值。
 - [ ] 复算极限配合，检查运动、工具包络及正反装配顺序。列出允许的接触和设计过盈。
+- [ ] 单自由度转动或平移用 `check_motion.py` 复核离散姿态。端点与狭小间隙区须复查，相邻采样点之间仍可能瞬时碰撞。见[运动扫掠检查](references/check.md#运动扫掠检查)。
 - [ ] 从模型目录运行 `python "<skill_root>/scripts/check.py" a.stl b.stl`，将 `<skill_root>` 替换为当前 Skill 目录。STEP 校验按开工条件使用 `cad_executable`。相对模型路径优先查当前目录，再查 Skill 根目录。按[校验说明](references/check.md)选择输入与参数。逐件导出并保留公共坐标。
 - [ ] 多件装配同步交付总装配体文件（建模引擎支持时，如 `assembly.step` 或 `.SLDASM`）。用逐件导出的公共坐标 STL 运行 `python "<skill_root>/scripts/render_views.py" a.stl b.stl --out assembly_4view.png`，输出四视图供人工视觉验收。
 - [ ] 多件高面数装配已用 STEP 后端完成全量实体干涉精查时，STL 逐件检查闭合与适用的 FDM 悬空，并生成四视图，可省去整套 STL 两两窄相干涉。复杂腔体、螺纹啮合或嵌套配合可在渲染时加 `--section y=0`，另输出剖切四视图辅助验收。

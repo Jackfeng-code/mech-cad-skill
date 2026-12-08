@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 CHECK = HERE.parent / "scripts" / "check.py"
+MOTION = HERE.parent / "scripts" / "check_motion.py"
 RENDER = HERE.parent / "scripts" / "render_views.py"
 DETECT = HERE.parent / "scripts" / "detect_env.py"
 
@@ -173,6 +174,106 @@ def occlusion_case(folder):
     hidden = top[top_row:bottom_row + 1, left:right + 1]
     assert np.all(np.abs(hidden - rear) <= 1), "Hidden board face or edge became visible"
     print("PASS near board center is visible and hidden board has no visible edges")
+    return 1
+
+
+
+def motion_run(folder, code, *options, json_output=False):
+    print("CASE check_motion.py", *options)
+    status = {0: "PASS", 1: "FAIL", 2: "REVIEW"}[code]
+    proc = subprocess.run([sys.executable, "-B", str(MOTION), *options,
+                           *(["--json"] if json_output else [])],
+                          cwd=folder, capture_output=True, text=True, timeout=90)
+    assert proc.returncode == code, (proc.stdout, proc.stderr)
+    if json_output:
+        result = json.loads(proc.stdout)
+        assert result["schema_version"] == 1 and result["status"] == status and result["exit_code"] == code
+        assert "between_samples" in result["unchecked"] and result["limitation"]
+        print(f"PASS motion JSON status={status} exit={code}")
+        return result
+    assert f"RESULT {status} checked=" in proc.stdout and "Discrete poses only" in proc.stdout
+    print(proc.stdout, end="")
+    return proc.stdout
+
+
+def motion_cases(folder):
+    def put(name, start, sizes):
+        solid = [[tuple(origin + size * coord for origin, size, coord in zip(start, sizes, vertex))
+                  for vertex in face] for face in cube(0, 1)]
+        write(folder / name, solid, binary=True)
+
+    put("motion-arm.stl", (3, -0.5, 0), (6, 1, 1.5))
+    put("motion-clear.stl", (15, 15, 0.25), (1.5, 1.5, 1))
+    put("motion-obstacle.stl", (2.25, 4.45, 0.25), (1.5, 1.5, 1))
+    arm = ("--moving", "motion-arm.stl", "--joint", "rotate", "--axis", "0,0,3")
+    clear = motion_run(folder, 0, "--fixed", "motion-clear.stl", *arm, "--range", "0,90")
+    assert "steps=11" in clear and "samples=11 pass=11 fail=0 review=0" in clear
+
+    collision = motion_run(folder, 1, "--fixed", "motion-obstacle.stl", *arm,
+                           "--range", "0,120", "--steps", "13", json_output=True)
+    samples = collision["samples"]
+    assert [sample["position"] for sample in samples] == list(range(0, 121, 10))
+    assert samples[0]["status"] == samples[-1]["status"] == "PASS"
+    hits = [sample["position"] for sample in samples if sample["status"] == "FAIL"]
+    assert 60 in hits and all(50 <= value <= 70 for value in hits), hits
+    first = collision["first_collision"]
+    assert first["position"] == hits[0] and first["moving"] == "1:motion-arm.stl"
+    worst = collision["worst_case"]
+    assert worst["position"] in hits and worst["fixed"] == "1:motion-obstacle.stl"
+    print("PASS rotation collided at sampled angles:", hits)
+
+    put("motion-rail.stl", (0, 0, 0), (20, 1, 2))
+    put("motion-slider.stl", (1, 1, 0.25), (2, 1, 1))
+    slide = ("--fixed", "motion-rail.stl", "motion-rail.stl", "--moving",
+             "motion-slider.stl", "motion-slider.stl", "--joint", "translate",
+             "--axis", "1,0,0", "--range", "0,10", "--steps", "3")
+    review = motion_run(folder, 2, *slide)
+    assert "AABB contact or near contact" in review
+    allowed = motion_run(folder, 0, *slide, "--allow-contact", json_output=True)
+    records = [pair for sample in allowed["samples"] for pair in sample["pairs"]]
+    assert len(records) == 12 and all(pair["contact_allowed"] and pair["status"] == "PASS" for pair in records)
+    assert {key for key in allowed["checked"] if key.startswith("pair_")} == {
+        "pair_1_1", "pair_1_2", "pair_2_1", "pair_2_2"}
+
+    put("motion-offset-arm.stl", (-7, -10.5, 2), (6, 1, 1.5))
+    put("motion-offset-hit.stl", (-5.55, -7.75, 2.25), (1.5, 1.5, 1))
+    offset = ("--fixed", "motion-offset-hit.stl", "--moving", "motion-offset-arm.stl",
+              "--joint", "rotate", "--origin", "-10,-10,2", "--range", "-45,45", "--steps", "7")
+    negative = motion_run(folder, 1, *offset, "--axis", "-0,0,-2", json_output=True)
+    assert negative["joint"] == "rotate" and negative["axis"] == [0, 0, -1]
+    assert negative["origin"] == [-10, -10, 2] and negative["range"] == [-45, 45]
+    assert negative["unit"] == "deg" and negative["steps"] == 7 and not negative["allow_contact"]
+    assert negative["samples"][0]["position"] == -45 and negative["samples"][-1]["position"] == 45
+    assert negative["samples"][1]["status"] == "FAIL" and negative["samples"][-1]["status"] == "PASS"
+    invalid = motion_run(folder, 2, *offset, "--axis", "0,0,0", json_output=True)
+    assert not invalid["samples"] and invalid["diagnostics"][0]["target"] == "arguments"
+    return 6
+
+
+def motion_step_case(folder):
+    try:
+        from build123d import Solid, export_step
+    except ImportError:
+        try:
+            import cadquery as cq
+        except ImportError:
+            print("SKIP 1 STEP motion case: build123d and CadQuery unavailable")
+            return 0
+        box = cq.Workplane("XY").box(2, 2, 2, centered=False)
+        cq.exporters.export(box, str(folder / "motion-fixed.step"))
+        cq.exporters.export(box.translate((-5, 0, 0)), str(folder / "motion-moving.step"))
+    else:
+        box = Solid.make_box(2, 2, 2)
+        assert export_step(box, str(folder / "motion-fixed.step"))
+        assert export_step(box.translate((-5, 0, 0)), str(folder / "motion-moving.step"))
+    result = motion_run(folder, 1, "--fixed", "motion-fixed.step", "--moving", "motion-moving.step",
+                        "--joint", "translate", "--axis", "1,0,0", "--range", "0,10",
+                        "--steps", "3", "--allow-contact", json_output=True)
+    assert [sample["status"] for sample in result["samples"]] == ["PASS", "FAIL", "PASS"]
+    assert result["first_collision"]["position"] == result["worst_case"]["position"] == 5
+    assert abs(result["worst_case"]["metrics"]["volume_mm3"] - 8.0) < 1e-6
+    assert not result["worst_case"]["contact_allowed"]
+    print("PASS STEP motion overlap at 5 mm, volume 8 mm3")
     return 1
 
 
@@ -468,6 +569,7 @@ def main():
         write(folder / "seam.stl", seam, binary=True)
         run(folder, ["seam.stl"], 0, "topology_weld_mm=1e-05")
         passed = 36 + json_cases(folder) + step_cases(folder) + occlusion_case(folder)
+        passed += motion_cases(folder) + motion_step_case(folder)
         for relative, options in (("assembly_4view.png", ()), ("nested/views/out.png", ()),
                                   ("assembly_section_y.png", ("--section", "y=5"))):
             output = folder / relative

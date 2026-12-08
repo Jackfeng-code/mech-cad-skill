@@ -86,10 +86,13 @@ Run from the repository root with your exported files. STL checks need Python an
 python skills/cad-modeling-standards/scripts/detect_env.py --no-cache
 python skills/cad-modeling-standards/scripts/check.py bracket.stl --measure-wall --process FDM --material PETG
 python skills/cad-modeling-standards/scripts/check.py body.step cover.step
+python skills/cad-modeling-standards/scripts/check_motion.py --fixed frame.stl --moving arm.stl --joint rotate --axis 0,0,1 --range 0,90 --steps 19
 python skills/cad-modeling-standards/scripts/render_views.py body.stl cover.stl --out out/assembly_4view.png
 python skills/cad-modeling-standards/scripts/render_views.py body.stl cover.stl --section y=0 --out out/assembly_section_y.png
 python skills/cad-modeling-standards/tests/selftest.py
 ```
+
+Motion checks sample a single rotary or linear joint. Collisions between sampled poses can be missed. [Motion-check options and exit codes](skills/cad-modeling-standards/references/check.md#运动扫掠检查)
 
 The detector can reuse a user-level cache when called without `--no-cache`. For registration options, status meanings, and delivery checks, see the [command reference](skills/cad-modeling-standards/references/check.md). The accepted v1.5.0 run passed **59/59 cases** in a standalone CAD Python, including the three STEP interference, separation, and contact cases. [Self-test log](skills/cad-modeling-standards/tests/selftest.log)
 
@@ -152,6 +155,7 @@ The `y=0` section opens the enclosure at its center so the board and cavity edge
     ├── scripts/
     │   ├── detect_env.py
     │   ├── check.py
+    │   ├── check_motion.py
     │   └── render_views.py
     └── tests/
         ├── selftest.py
@@ -164,7 +168,6 @@ The `y=0` section opens the enclosure at its center so the board and cavity edge
 
 See [CHANGELOG.md](CHANGELOG.md) for release history.
 
-- `check_motion.py` for standardized motion swept-volume checks.
 - Machine-readable GB/T JSON and envelope models for commonly purchased electromechanical components.
 - Automated 3D-to-2D engineering drawings with FreeCAD TechDraw.
 - Headless slicer CLI verification and printer calibration profiles.

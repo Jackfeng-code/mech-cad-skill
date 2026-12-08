@@ -86,10 +86,13 @@ ln -s "$(pwd -P)/skills/cad-modeling-standards" "$HOME/.agents/skills/"
 python skills/cad-modeling-standards/scripts/detect_env.py --no-cache
 python skills/cad-modeling-standards/scripts/check.py bracket.stl --measure-wall --process FDM --material PETG
 python skills/cad-modeling-standards/scripts/check.py body.step cover.step
+python skills/cad-modeling-standards/scripts/check_motion.py --fixed frame.stl --moving arm.stl --joint rotate --axis 0,0,1 --range 0,90 --steps 19
 python skills/cad-modeling-standards/scripts/render_views.py body.stl cover.stl --out out/assembly_4view.png
 python skills/cad-modeling-standards/scripts/render_views.py body.stl cover.stl --section y=0 --out out/assembly_section_y.png
 python skills/cad-modeling-standards/tests/selftest.py
 ```
+
+运动检查对单自由度旋转或平移做离散姿态采样。相邻采样点之间仍可能发生瞬时碰撞。[运动检查参数与退出码](skills/cad-modeling-standards/references/check.md#运动扫掠检查)
 
 探测脚本省略 `--no-cache` 时可使用用户级缓存。登记方式、状态判据和交付流程见[命令参考](skills/cad-modeling-standards/references/check.md)。v1.5.0 已在独立 CAD Python 中通过 **59/59** 项回归，包括 STEP 干涉、分离和接触用例。[完整日志](skills/cad-modeling-standards/tests/selftest.log)
 
@@ -152,6 +155,7 @@ python skills/cad-modeling-standards/tests/selftest.py
     ├── scripts/
     │   ├── detect_env.py
     │   ├── check.py
+    │   ├── check_motion.py
     │   └── render_views.py
     └── tests/
         ├── selftest.py
@@ -164,7 +168,6 @@ python skills/cad-modeling-standards/tests/selftest.py
 
 版本变更见 [CHANGELOG.md](CHANGELOG.md)。
 
-- `check_motion.py` 标准化运动扫掠校验。
 - 机器可读 GB/T JSON 与常见机电外购件包络库。
 - 用 FreeCAD TechDraw 自动生成 3D→2D 工程图。
 - 无头切片器 CLI 闭环验证与打印机校准档案。

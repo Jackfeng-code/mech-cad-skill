@@ -101,6 +101,22 @@ python scripts/check.py bracket.stl --measure-wall --process FDM --material PETG
 
 按 2D 剖面复刻时核对图纸的观察方向和剖面位置。若固定四视角无法直接对齐，可对仅供出图的副本统一变换方向，再生成同视角剖视图。按原图逐项核对凸台、筋、孔槽的存在与位置。
 
+## 运动扫掠检查
+
+`check_motion.py` 对单个转动副或移动副进行离散扫掠。`--fixed` 与 `--moving` 各至少接收一个公共装配坐标下的 STL 或 STEP 零件，模型单位为 mm。运动组各件按同一刚体变换移动，每个姿态逐对检查运动件与静止件。组内配合另用静态检查复核。相对输入路径与 `check.py` 的查找规则相同。
+
+```sh
+python scripts/check_motion.py --fixed frame.stl stop.stl --moving arm.stl --joint rotate --axis 0,0,1 --origin -10,0,0 --range -45,45 --steps 19
+python scripts/check_motion.py --fixed rail.stl --moving slider.stl --joint translate --axis 1,0,0 --range 0,30 --steps 31 --allow-contact
+python scripts/check_motion.py --fixed housing.step --moving flap.step --joint rotate --axis 0,1,0 --range 0,90 --json
+```
+
+- `--axis` 为归一化前的非零轴向量。旋转按右手定则绕 `--origin` 所给的中心进行，默认中心为 `0,0,0`。平移沿轴向移动，单位为 mm，旋转单位为度。所有行程值均相对输入模型的姿态，支持负值及反向行程。
+- `--steps` 默认 11，最少 2，均匀采样并包含起止端点。**相邻采样点之间可能存在极窄的瞬时碰撞**。靠近止挡、窄间隙或快速掠过的部位时，加密相关区间再复核。
+- STL 路径仅需 NumPy，SciPy 可选。STEP 使用独立 CAD Python 中的 build123d 或 CadQuery，重叠或近接的 STEP 对使用 OCCT 精查。混用格式时，包围盒分离可判通过，重叠或近接留待复核。
+- **0 PASS** 表示采样姿态通过。**1 FAIL** 表示至少有一个采样姿态证实穿透。**2 REVIEW** 表示存在未放行的接触或近接、无效输入、缺后端或未能判定的零件对。已证实的穿透优先于其他待复核项。`--allow-contact` 放行有明确接触判据的结果，保留 STL 窄相歧义、混合格式和求解未完成的 REVIEW。
+- `--json` 输出单份 `schema_version: 1` 报告。`samples` 按采样顺序记录姿态及逐对状态，序号从 1 开始。`first_collision` 与 `worst_case` 记录零件对、姿态及可用指标。最严重碰撞优先比较 STEP 相交体积，再比较凸体共享球半径，无数值或同值时取首次出现，两类数值分别比较。无异常零件对时，`worst_case` 为 `null`。输入或后端问题见 `diagnostics`，覆盖情况见 `checked` 和 `unchecked`。文本和 JSON 使用相同退出码。
+
 ## 命名与报告
 
 - 模型与视图的主文件名使用小写英文、数字及下划线组成的 `snake_case`，禁用中文、空格和其他特殊符号。
