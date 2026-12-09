@@ -1,6 +1,6 @@
 [project]
 name = "cad-modeling-standards"
-version = "1.7.0"
+version = "1.7.1"
 description = "Python environments for the CAD Modeling Standards skill"
 requires-python = ">=3.12"
 

@@ -157,7 +157,8 @@ def occlusion_case(folder):
         write(folder / f"{name}.stl", board, binary=True)
     output = folder / "occlusion.png"
     proc = subprocess.run([sys.executable, "-B", str(RENDER), "slope.stl", "near.stl",
-                           "hidden.stl", "--out", output.name], cwd=folder, capture_output=True, text=True)
+                           "hidden.stl", "--palette", "indexed", "--out", output.name],
+                          cwd=folder, capture_output=True, text=True)
     assert proc.returncode == 0, (proc.stdout, proc.stderr)
     image = np.rint(imread(output)[:, :, :3] * 255).astype(int)
     top = image[:image.shape[0] // 2, image.shape[1] // 2:]
@@ -176,6 +177,43 @@ def occlusion_case(folder):
     hidden = top[top_row:bottom_row + 1, left:right + 1]
     assert np.all(np.abs(hidden - rear) <= 1), "Hidden board face or edge became visible"
     print("PASS near board center is visible and hidden board has no visible edges")
+    return 1
+
+
+def presentation_case(folder):
+    if find_spec("matplotlib") is None:
+        print("SKIP presentation PNG case: Matplotlib unavailable")
+        return 0
+    import numpy as np
+    from matplotlib.image import imread
+
+    print("CASE harness render --palette semantic --clean with 13 parts")
+    names = ["base_frame", "servo_mount", "bearing_seat", "upper_arm", "forearm", "gripper_frame",
+             "jaw_left", "finger_right", "gripper_crank", "gripper_servo_sg90", "elbow_bearing_625",
+             "servo_horn", "m3_washer"]
+    for index, name in enumerate(names):
+        write(folder / f"{name}.stl", cube(12 * index), binary=True)
+    files = [f"{name}.stl" for name in names]
+    spec = spec_from_file_location("render_views", RENDER)
+    renderer = module_from_spec(spec)
+    spec.loader.exec_module(renderer)
+    paths = list(map(Path, files))
+    colors, legend = renderer.part_style(paths, "semantic")
+    assert colors[:6] == ["#587991"] * 6
+    assert colors[6:] == ["#238e83", "#238e83", "#db884b", "#363c44", "#b9c3cb", "#b9c3cb", "#b9c3cb"]
+    assert [label for label, _ in legend] == ["Structure", "End effector", "Crank / linkage", "Drive", "Hardware"]
+    assert len(renderer.part_style(paths[:12], "semantic")[1]) == 12
+    assert len(renderer.part_style(paths, "indexed")[1]) == 13
+    output = "presentation.png"
+    assert "13 part(s)" in cli(folder, HARNESS, "render", *files, "--palette", "semantic", "--clean", "--out", output)
+    pixels = np.rint(imread(folder / output)[..., :3] * 255).astype(np.uint8)
+    height, width = pixels.shape[:2]
+    assert width >= 1.4 * height and height >= 1000
+    assert np.all(pixels[[0, -1], :, :] == 255) and np.all(pixels[:, [0, -1], :] == 255)
+    for color in set(colors):
+        rgb = np.array(list(bytes.fromhex(color[1:])), dtype=np.uint8)
+        assert (pixels == rgb).all(axis=2).sum() > 100, color
+    print("PASS white four-view canvas, five legend roles, and visible semantic colors")
     return 1
 
 
@@ -647,6 +685,46 @@ def standards_cases(folder):
     assert "error" in lookup("insert", "M3", "--vendor", "ruthex", code=2)
     print("PASS")
 
+    print("CASE actuator catalog listing and invalid queries")
+    models = ["MG90S", "MG996R", "NEMA17", "SG90", "STS3215"]
+    listed = lookup("actuator", "--list")
+    assert listed == {"schema_version": 1, "query_type": "actuator", "models": models}
+    human = cli(folder, LOOKUP, "actuator", "--list")
+    assert all(model in human for model in models)
+    assert "not tabulated" in lookup("actuator", "unknown", code=2)["error"]
+    cli(folder, LOOKUP, "actuator", code=2)
+    cli(folder, LOOKUP, "actuator", "SG90", "--list", code=2)
+    print("PASS")
+
+    print("CASE actuator dimensions, interfaces and verification notes")
+    catalog = {model: lookup("actuator", model.lower()) for model in models}
+    for model, result in catalog.items():
+        assert result["model"] == model and result["query_type"] == "actuator" and not result["is_standard"]
+        assert result["envelope_mm"] and result["mounting"] and result["output"]
+        assert result["fit_clearance_fdm_mm"]["coupon_cavity_per_side"] == [0.15, 0.25]
+        assert result["verify_note"] and result["sources"]
+        assert all(source["url"].startswith("https://") for source in result["sources"])
+    mg996r = catalog["MG996R"]
+    assert mg996r["envelope_mm"] == {"length": 40.7, "width": 19.7, "height": 42.9}
+    assert mg996r["mounting"]["hole_pitch_mm"] == {"along_body": 49.5, "across_body": 10.0}
+    assert mg996r["output"]["spline_teeth"] == 25 and mg996r["mounting"]["hole_count"] == 4
+    for model, pitch in (("SG90", 28.0), ("MG90S", 27.5)):
+        assert catalog[model]["mounting"]["hole_count"] == 2
+        assert catalog[model]["mounting"]["hole_pitch_mm"]["along_body"] == pitch
+    sts = catalog["STS3215"]
+    assert sts["mounting"]["housing"]["hole_pitch_mm"] is None
+    assert sts["mounting"]["housing"]["compatible_pitch_reference_mm"] == {
+        "drive_face": {"along_body": 20.7, "across_body": 20.5},
+        "connector_face": {"along_body": 24.45, "across_body": 20.5},
+    }
+    assert sts["mounting"]["horn_flange"]["pitch_circle_diameter_mm"] == 14.0
+    assert sts["output"]["spline_teeth"] == 25 and sts["output"]["support_pivot_diameter_mm"] == 6.0
+    nema = catalog["NEMA17"]
+    assert nema["envelope_mm"]["body_length"] is None
+    assert nema["mounting"]["hole_pitch_mm"] == {"horizontal": 31.0, "vertical": 31.0}
+    assert nema["mounting"]["locating_boss_diameter_mm"] == 22.0 and nema["output"]["shaft_diameter_mm"] == 5.0
+    print("PASS")
+
     print("CASE fit 22 H7/g6, band endpoints and signed fit classes")
     result = lookup("fit", "22", "--hole", "H7", "--shaft", "g6")
     assert result["hole"]["deviations_um"] == [0, 21] and result["hole"]["limits_mm"] == [22, 22.021]
@@ -661,7 +739,7 @@ def standards_cases(folder):
     human = cli(folder, LOOKUP, "fit", "22", "--hole", "H7", "--shaft", "g6")
     assert "Cmin: 0.007" in human and "Cmax: 0.041" in human
     print("PASS")
-    return 6
+    return 8
 
 
 def harness_cases(folder):
@@ -675,6 +753,12 @@ def harness_cases(folder):
     assert json.loads(cli(folder, HARNESS, "std", "--json", "fastener", "M3"))["query_type"] == "fastener"
     assert cli(folder, HARNESS, "verify", "--json", "base.stl", "hit.stl", code=1) == cli(
         folder, CHECK, "--json", "base.stl", "hit.stl", code=1)
+    print("PASS")
+
+    print("CASE harness std actuator passes through list, detail and unknown model")
+    for options, code in ((["--list", "--json"], 0), (["MG996R", "--json"], 0), (["unknown", "--json"], 2)):
+        command_line = ["actuator", *options]
+        assert cli(folder, HARNESS, "std", *command_line, code=code) == cli(folder, LOOKUP, *command_line, code=code)
     print("PASS")
 
     def audit(*options, code=0, out=None):
@@ -730,7 +814,7 @@ def harness_cases(folder):
         pair = next(record for record in report["static"]["checks"] if record["category"] == "pair")
         assert abs(pair["metrics"]["gap_lower_bound_mm"] - 3) < 1e-6
     print("PASS")
-    return 4
+    return 5
 
 
 def main():
@@ -818,7 +902,7 @@ def main():
         seam[0][0] = (x + 5e-7, y, z)
         write(folder / "seam.stl", seam, binary=True)
         run(folder, ["seam.stl"], 0, "topology_weld_mm=1e-05")
-        passed = 36 + json_cases(folder) + step_cases(folder) + occlusion_case(folder)
+        passed = 36 + json_cases(folder) + step_cases(folder) + occlusion_case(folder) + presentation_case(folder)
         passed += motion_cases(folder) + motion_step_case(folder)
         passed += standards_cases(folder) + harness_cases(folder)
         for relative, options in (("assembly_4view.png", ()), ("nested/views/out.png", ()),

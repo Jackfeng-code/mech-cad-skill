@@ -1,4 +1,4 @@
-CAD Modeling Standards v1.7.0 local acceptance
+CAD Modeling Standards v1.7.1 local acceptance
 Host platform: Windows
 
 === Minimal Python (GitHub Actions dependency profile, local uv environment) ===
@@ -239,6 +239,8 @@ PASS invalid option combination returned JSON, exit=2
 SKIP 5 STEP cases: build123d unavailable
 CASE render_views.py sloped backing with near and hidden boards
 PASS near board center is visible and hidden board has no visible edges
+CASE harness render --palette semantic --clean with 13 parts
+PASS white four-view canvas, five legend roles, and visible semantic colors
 CASE check_motion.py --fixed motion-clear.stl --moving motion-arm.stl --joint rotate --axis 0,0,3 --range 0,90
 scope=sampled_motion joint=rotate range=0,90 unit=deg steps=11 allow_contact=false
 NOTE Discrete poses only; collisions between adjacent samples can be missed.
@@ -282,9 +284,15 @@ CASE bearing code/bore, unlisted 6200, and both dowel pin kinds
 PASS
 CASE generic, CNC Kitchen and Ruthex commodity inserts
 PASS
+CASE actuator catalog listing and invalid queries
+PASS
+CASE actuator dimensions, interfaces and verification notes
+PASS
 CASE fit 22 H7/g6, band endpoints and signed fit classes
 PASS
 CASE harness command dispatch and original exit codes
+PASS
+CASE harness std actuator passes through list, detail and unknown model
 PASS
 CASE harness audit STL static checks, sampled motion and both PNGs
 PASS
@@ -295,16 +303,16 @@ PASS
 CASE render_views.py base.stl clear.stl --out assembly_4view.png
 PASS: wrote assembly_4view.png (2 part(s))
 exit=0
-PNG verified: 1760x1334, 70463 bytes
+PNG verified: 1760x1334, 69771 bytes
 CASE render_views.py base.stl clear.stl --out nested/views/out.png
 PASS: wrote out.png (2 part(s))
 exit=0
-PNG verified: 1760x1334, 70463 bytes
+PNG verified: 1760x1334, 69771 bytes
 CASE render_views.py base.stl clear.stl --out assembly_section_y.png --section y=5
 PASS section vertices satisfy y >= 5
 PASS: wrote assembly_section_y.png (2 part(s))
 exit=0
-PNG verified: 1760x1334, 79834 bytes
+PNG verified: 1760x1334, 79589 bytes
 CASE render_views.py invalid section
 PASS invalid section rejected, exit=2
 CASE part.stl
@@ -356,7 +364,7 @@ CASE NX registration, cache reuse, evidence-only fallback and legacy cache upgra
 PASS
 CASE capability matrix and executable workflow with and without a STEP backend
 PASS
-80/80 cases passed, temporary models, PNG and cache removed
+84/84 cases passed, temporary models, PNG and cache removed
 
 $ python examples/pcb-fit/demo.py
 FAIL 1:tight.stl <> 2:board.stl STL interference, transverse triangle crossing
@@ -630,6 +638,8 @@ CASE --json malformed STEP keeps stdout parseable
 PASS malformed STEP returned a JSON geometry diagnostic, exit=1
 CASE render_views.py sloped backing with near and hidden boards
 PASS near board center is visible and hidden board has no visible edges
+CASE harness render --palette semantic --clean with 13 parts
+PASS white four-view canvas, five legend roles, and visible semantic colors
 CASE check_motion.py --fixed motion-clear.stl --moving motion-arm.stl --joint rotate --axis 0,0,3 --range 0,90
 scope=sampled_motion joint=rotate range=0,90 unit=deg steps=11 allow_contact=false
 NOTE Discrete poses only; collisions between adjacent samples can be missed.
@@ -675,9 +685,15 @@ CASE bearing code/bore, unlisted 6200, and both dowel pin kinds
 PASS
 CASE generic, CNC Kitchen and Ruthex commodity inserts
 PASS
+CASE actuator catalog listing and invalid queries
+PASS
+CASE actuator dimensions, interfaces and verification notes
+PASS
 CASE fit 22 H7/g6, band endpoints and signed fit classes
 PASS
 CASE harness command dispatch and original exit codes
+PASS
+CASE harness std actuator passes through list, detail and unknown model
 PASS
 CASE harness audit STL static checks, sampled motion and both PNGs
 PASS
@@ -688,16 +704,16 @@ PASS
 CASE render_views.py base.stl clear.stl --out assembly_4view.png
 PASS: wrote assembly_4view.png (2 part(s))
 exit=0
-PNG verified: 1760x1334, 70463 bytes
+PNG verified: 1760x1334, 69771 bytes
 CASE render_views.py base.stl clear.stl --out nested/views/out.png
 PASS: wrote out.png (2 part(s))
 exit=0
-PNG verified: 1760x1334, 70463 bytes
+PNG verified: 1760x1334, 69771 bytes
 CASE render_views.py base.stl clear.stl --out assembly_section_y.png --section y=5
 PASS section vertices satisfy y >= 5
 PASS: wrote assembly_section_y.png (2 part(s))
 exit=0
-PNG verified: 1760x1334, 79834 bytes
+PNG verified: 1760x1334, 79589 bytes
 CASE render_views.py invalid section
 PASS invalid section rejected, exit=2
 CASE part.stl
@@ -749,7 +765,7 @@ CASE NX registration, cache reuse, evidence-only fallback and legacy cache upgra
 PASS
 CASE capability matrix and executable workflow with and without a STEP backend
 PASS
-86/86 cases passed, temporary models, PNG and cache removed
+90/90 cases passed, temporary models, PNG and cache removed
 
 $ python examples/pcb-fit/demo.py --step
 FAIL 1:tight.stl <> 2:board.stl STL interference, transverse triangle crossing

@@ -2,10 +2,47 @@
 import argparse
 from math import isfinite
 from pathlib import Path
+import re
 import sys
 
 PALETTE = ("#587991", "#a2adb7", "#af7957", "#a09485",
            "#497977", "#97646a", "#7b845f", "#776780")
+SEMANTIC_PALETTE = {
+    "structure": ("Structure", "#587991"),
+    "end_effector": ("End effector", "#238e83"),
+    "crank": ("Crank / linkage", "#db884b"),
+    "drive": ("Drive", "#363c44"),
+    "hardware": ("Hardware", "#b9c3cb"),
+}
+ROLE_KEYWORDS = (
+    ("structure", {"frame", "bracket", "mount", "seat", "housing", "holder", "fork", "deck", "support", "cover", "cap"}),
+    ("hardware", {"metal", "hardware", "fastener", "screw", "bolt", "nut", "bearing", "shaft", "horn", "washer",
+                  "shim", "spacer", "pivot", "pin", "rod", "follower", "bushing", "coupler", "spline"}),
+    ("drive", {"drive", "servo", "servomotor", "motor", "stepper", "actuator", "mg996r", "sg90", "mg90s", "sts3215", "nema17"}),
+    ("crank", {"crank", "linkage"}),
+    ("end_effector", {"effector", "gripper", "jaw", "finger", "claw"}),
+)
+
+
+def part_role(path):
+    words = set(re.findall(r"[a-z0-9]+", path.stem.casefold()))
+    # An enclosing or supporting feature takes precedence over its mating part.
+    return next((role for role, keywords in ROLE_KEYWORDS if words & keywords), "structure")
+
+
+def part_style(paths, palette_mode):
+    roles = []
+    if palette_mode == "semantic":
+        roles = [part_role(path) for path in paths]
+        colors = [SEMANTIC_PALETTE[role][1] for role in roles]
+    else:
+        colors = [PALETTE[i % len(PALETTE)] for i in range(len(paths))]
+    if roles and len(paths) > 12:
+        present = set(roles)
+        legend = [(title, color) for role, (title, color) in SEMANTIC_PALETTE.items() if role in present]
+    else:
+        legend = [(f"{i}: {path.name}", color) for i, (path, color) in enumerate(zip(paths, colors), 1)]
+    return colors, legend
 
 
 def parse_section(value):
@@ -193,7 +230,7 @@ def draw_depth_layers(ax, projected, shaded, segments, incidents):
     ax.imshow(image, extent=(xmin, xmax, ymin, ymax), origin="lower", interpolation="nearest", zorder=1)
 
 
-def render(parts, out, section=None):
+def render(parts, out, section=None, *, palette_mode="semantic", clean=False):
     import numpy as np
     import matplotlib
 
@@ -203,7 +240,8 @@ def render(parts, out, section=None):
     from matplotlib.patches import Patch
 
     count = len(parts)
-    palette = np.array([to_rgb(PALETTE[i % len(PALETTE)]) for i in range(count)])
+    part_colors, legend = part_style([path for path, _ in parts], palette_mode)
+    palette = np.array([to_rgb(color) for color in part_colors])
     faces = np.concatenate([faces for _, faces in parts])
     owners = np.repeat(np.arange(count), [len(faces) for _, faces in parts])
     suffix = ""
@@ -229,13 +267,25 @@ def render(parts, out, section=None):
         ("Right", (0, 1, 0), (0, 0, 1), "Y", "Z"),
         ("Isometric", (1, 1, 0), (-1, 1, 2), "", ""),
     ]
-    cols = min(4, count)
-    legend_rows = (count + cols - 1) // cols
-    height = 8 + 0.34 * legend_rows
-    fig, axes = plt.subplots(2, 2, figsize=(11, height), dpi=160)
+    cols = min(5 if clean else 4, len(legend))
+    legend_rows = (len(legend) + cols - 1) // cols
+    height = (7.2 if clean else 8) + 0.34 * legend_rows
+    bottom = (0.26 * legend_rows + 0.15) / height
+    if clean:
+        fig = plt.figure(figsize=(11, height), dpi=160, facecolor="white")
+        grid = fig.add_gridspec(3, 2, width_ratios=(1, 2.05), left=0.034, right=0.975,
+                                top=0.935 if suffix else 0.945, bottom=bottom + 0.025,
+                                wspace=0.11, hspace=0.24)
+        axes = [fig.add_subplot(grid[row, 0]) for row in range(3)]
+        axes.append(fig.add_subplot(grid[:, 1]))
+        if suffix:
+            fig.suptitle(suffix.strip()[1:-1].capitalize() + " mm", y=0.989, fontsize=12, color="#334454")
+    else:
+        fig, axes = plt.subplots(2, 2, figsize=(11, height), dpi=160)
+        axes = axes.flat
     try:
         layers = []
-        for ax, (title, right, up, xlabel, ylabel) in zip(axes.flat, views):
+        for ax, (title, right, up, xlabel, ylabel) in zip(axes, views):
             right = np.asarray(right, dtype=float)
             up = np.asarray(up, dtype=float)
             right /= np.linalg.norm(right)
@@ -253,16 +303,21 @@ def render(parts, out, section=None):
             ax.update_datalim(projected[:, :, :2].reshape(-1, 2))
             ax.autoscale_view()
             ax.set_aspect("equal")
-            ax.set_title(title + suffix)
-            if xlabel:
+            if clean:
+                ax.set_facecolor("white")
+                ax.set_title(title, fontsize=11 if xlabel else 13, color="#334454", pad=4)
+                ax.set_axis_off()
+            elif xlabel:
+                ax.set_title(title + suffix)
                 ax.set(xlabel=f"{xlabel} (mm)", ylabel=f"{ylabel} (mm)")
                 ax.ticklabel_format(useOffset=False)
             else:
+                ax.set_title(title + suffix)
                 ax.set_axis_off()
-        handles = [Patch(facecolor=color, label=f"{i}: {path.name}")
-                   for i, ((path, _), color) in enumerate(zip(parts, palette), 1)]
+        handles = [Patch(facecolor=color, label=label) for label, color in legend]
         fig.legend(handles=handles, loc="lower center", ncols=cols, frameon=False)
-        fig.tight_layout(rect=(0, (0.26 * legend_rows + 0.15) / height, 1, 1))
+        if not clean:
+            fig.tight_layout(rect=(0, bottom, 1, 1))
         for layer in layers:
             layer[0].apply_aspect()
             draw_depth_layers(*layer)
@@ -278,6 +333,9 @@ def main():
     parser.add_argument("--out", required=True, type=Path, help="output PNG, relative to cwd")
     parser.add_argument("--section", type=parse_section, metavar="AXIS=VALUE",
                         help="clip triangles to coordinates >= VALUE, or <= VALUE with -AXIS=VALUE")
+    parser.add_argument("--palette", choices=("semantic", "indexed"), default="semantic",
+                        help="semantic part roles or the original indexed colors (default: semantic)")
+    parser.add_argument("--clean", action="store_true", help="white presentation layout with an enlarged isometric view")
     argv = sys.argv[1:]
     # argparse otherwise treats values such as -z=45 as a new option.
     for i in range(len(argv) - 1, 0, -1):
@@ -304,7 +362,7 @@ def main():
             if not faces.size or not np.isfinite(faces).all():
                 raise ValueError(f"{path.name}: empty or nonfinite mesh")
             parts.append((path, faces))
-        render(parts, Path.cwd() / args.out, args.section)
+        render(parts, Path.cwd() / args.out, args.section, palette_mode=args.palette, clean=args.clean)
     except (OSError, ValueError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1

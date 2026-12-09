@@ -40,8 +40,16 @@ description: >-
 3. Keep nominal and measured values, functional clearance and process compensation distinct. Record the source of `OD_ref` in `D_model = OD_ref + 2*c_rad + delta_D`. Apply compensation once across CAD and the slicer.
 4. Build the main solid, load path and interfaces before structural root fillets and ribs. Recheck net sections after holes and slots. Add cosmetic edge breaks last, away from mating surfaces. Protect shoulders, datums and seals. Prefer 45° chamfers at print-bed edges.
 5. Check cantilever roots, material around holes, broad thin walls and abrupt section changes. Follow the load path when widening sections, relocating holes, adding ribs or tapering transitions. Recheck tool access and motion clearance.
+6. Shape joint and link ends with arcs concentric to the pivot and taper the outline along the load path. Use the same radii where practical to avoid stacked block and plate silhouettes.
+7. Fillet continuous vertical non-mating edges, chamfer bed-facing edges and lower overhangs at 45°, and blend rib roots with radii of 0.5T–1T (T is rib thickness). Use rounded slots and compact drive pockets where wall thickness and stiffness permit.
 
 Use the feature library for interface construction and the modeling patterns for skeletons, Boolean failures, feature history and complex mechanisms. [Feature library](references/features.md) · [Modeling patterns](references/modeling-patterns.md)
+
+### Actuator Interfaces
+
+- For motion mechanisms such as arms, grippers, gimbals and linear stages, default to a powered design when the actuator is unspecified. Include the drive cavity and the transmission, spline or horn interface. Prefer bilateral or bearing support to limit cantilever loading and wear. Use a manual friction lock only when requested.
+- Start with `lookup_std.py actuator <model> --json` or `harness.py std actuator <model> --json`. Independently select suitable parts beyond the catalog and complete the design. Check manufacturer drawings where available and flag any critical envelopes that need physical verification in the BOM and delivery notes.
+- Require passing `harness.py audit` checks for fabricated parts and their assembly, including STL closure, wall thickness, interference and sampled travel for applicable joints. Use STEP for solid interference when available and STL companions for mesh checks.
 
 ## Assembly and Disassembly
 

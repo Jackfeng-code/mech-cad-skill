@@ -1,4 +1,4 @@
-"""Look up the metric sizes and limits tabulated in this skill's references."""
+"""Look up metric standards and documented interfaces for commodity parts."""
 import argparse
 from decimal import Decimal, InvalidOperation
 import json
@@ -113,6 +113,13 @@ def insert(table, args):
             "variants": table_row(vendor["rows"], size)}
 
 
+def actuator(rows, args):
+    if args.list:
+        return {"models": sorted(rows)}
+    model = args.model.strip().upper()
+    return {"model": model, **table_row(rows, model)}
+
+
 def fit(table, args):
     nominal = positive_decimal(args.nominal_mm)
     for band in table["bands"]:
@@ -156,6 +163,11 @@ def arguments(argv):
     insert_cmd = commands.add_parser("insert", help="supplier heat-set insert references")
     insert_cmd.add_argument("size")
     insert_cmd.add_argument("--vendor", choices=("ruthex", "cnc_kitchen", "generic"), default="generic")
+    actuator_cmd = commands.add_parser("actuator", help="servo and stepper mounting interfaces")
+    actuator_cmd.set_defaults(data_key="actuators")
+    actuator_query = actuator_cmd.add_mutually_exclusive_group(required=True)
+    actuator_query.add_argument("model", nargs="?", help="model ID, such as MG996R")
+    actuator_query.add_argument("--list", action="store_true", help="list catalog model IDs")
     fit_cmd = commands.add_parser("fit", help="limit dimensions and diametral clearance")
     fit_cmd.add_argument("nominal_mm")
     fit_cmd.add_argument("--hole", required=True, choices=("H7", "H13"))
@@ -186,8 +198,8 @@ def main(argv=None):
     try:
         database = json.loads(DATA.read_text(encoding="utf-8"))
         lookups = {"fastener": fastener, "hole": hole, "bearing": bearing,
-                   "pin": pin, "insert": insert, "fit": fit}
-        values = lookups[args.command](database[args.command], args)
+                   "pin": pin, "insert": insert, "actuator": actuator, "fit": fit}
+        values = lookups[args.command](database[getattr(args, "data_key", args.command)], args)
     except (OSError, ValueError) as exc:
         if args.json:
             print(json.dumps({"schema_version": 1, "query_type": args.command, "error": str(exc)}))

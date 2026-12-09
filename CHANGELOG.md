@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.7.1
+
+- Added a five-model actuator catalog and `harness.py std actuator` for mounting envelopes, interfaces, sources, and FDM fit allowances.
+- Defaulted motion mechanisms to powered designs and documented independent component selection beyond the catalog.
+- Documented joint profiles, edge treatments, rib transitions, and compact cavities. Added semantic colors, grouped legends, and `--clean` rendering while retaining the indexed palette.
+- Added a blind A/B comparison of two 4-DOF desktop-arm designs, with sampled wall-thickness results and views rendered from the 36-solid Skill-assisted assembly.
+- Documented Google Antigravity desktop installation and skill invocation in both READMEs.
+
 ## v1.7.0
 
 - Added an adaptive capability matrix for build123d, CadQuery, FreeCADCmd, OpenSCAD, SolidWorks, and Siemens NX / UG, with recommended workflows and STL-only fallback.

@@ -237,5 +237,136 @@
         "notes": ["Source lists thread and length only. Obtain outside diameter and pilot bore from the supplier."]
       }
     }
+  },
+  "actuators": {
+    "MG996R": {
+      "manufacturer": "TowerPro",
+      "type": "standard metal-gear servo",
+      "is_standard": false,
+      "mass_g": 55,
+      "envelope_mm": {"length": 40.7, "width": 19.7, "height": 42.9},
+      "drawing_case_length_width_height_mm": [40.9, 20.0, 37.0],
+      "mounting": {
+        "layout": "Two ears with two holes each",
+        "hole_count": 4,
+        "flange_span_mm": 54.0,
+        "hole_pitch_mm": {"along_body": 49.5, "across_body": 10.0},
+        "pitch_basis": "Treedix MG996R-compatible drawing, prototype reference only. The TowerPro configuration table gives the 54 mm total ear span. The Treedix drawing gives 54.5 mm and AranaCorp lists a 48 x 10 mm pattern for an MG996R."
+      },
+      "output": {"type": "splined horn", "spline_teeth": 25, "basis": "Common Futaba-compatible reference. Match the supplied horn to the actual unit."},
+      "fit_clearance_fdm_mm": {"coupon_cavity_per_side": [0.15, 0.25], "coupon_clearance_hole_diameter_addition": [0.10, 0.30]},
+      "verify_note": "Confirm case and ears, hole centers, grommets, output and cable exit on the actual batch or compatible unit. Coupon allowances follow the skill FDM guidance and apply to a removable cavity and already sized clearance holes.",
+      "sources": [
+        {"title": "TowerPro MG996R specifications and configuration table", "url": "https://towerpro.com.tw/product/mg996r/"},
+        {"title": "Treedix MG996R-compatible mechanical drawing, p. 3", "url": "https://manuals.plus/asin/B08743N181.pdf#page=3"},
+        {"title": "AranaCorp servo interface reference, MG996R", "url": "https://www.aranacorp.com/es/lista-de-servomotores/amp/"},
+        {"title": "KapyCAD servo mount reference, 25T horn", "url": "https://kapycad.com/en/academy/standards/motor-mounts"}
+      ]
+    },
+    "SG90": {
+      "manufacturer": "TowerPro",
+      "type": "9 g analog micro servo",
+      "is_standard": false,
+      "mass_g": 9,
+      "envelope_mm": {"length": 22.2, "width": 11.8, "height": 31.0},
+      "drawing_case_length_width_height_mm": [22.8, 12.4, 26.9],
+      "drawing_height_to_output_tip_mm": 30.0,
+      "mounting": {
+        "layout": "Two ears with one slot each on the TowerPro analog drawing",
+        "hole_count": 2,
+        "flange_span_mm": 32.3,
+        "hole_pitch_mm": {"along_body": 28.0},
+        "pitch_basis": "Dzinotech listing for the 22.2 x 11.8 x 31 mm variant. The TowerPro analog drawing shows the two slots and overall ear span. AranaCorp lists 27.2 mm for its SG90 reference."
+      },
+      "output": {"type": "splined horn", "spline_teeth": 21, "basis": "Dzinotech variant reference. Use the supplied horn and check the actual spline."},
+      "fit_clearance_fdm_mm": {"coupon_cavity_per_side": [0.15, 0.25], "coupon_clearance_hole_diameter_addition": [0.10, 0.30]},
+      "verify_note": "Measure the case and ear centers on the actual batch or compatible unit. TowerPro lists 23 x 12.2 x 29 mm in the summary and publishes a separate outline drawing. Check horn engagement and cable exit. Apply the coupon allowances to the measured cavity and already sized clearance holes.",
+      "sources": [
+        {"title": "TowerPro SG90 Analog data sheet and outline drawing, Mantech mirror", "url": "https://www.mantech.co.za/Datasheets/Products/SMY-SG90.pdf"},
+        {"title": "Dzinotech SG90 variant listing, envelope, pitch and spline", "url": "https://www.dzinotech.com/towerpro-sg90-servo-motor-180-360-degree-rotation"},
+        {"title": "AranaCorp servo interface reference, SG90", "url": "https://www.aranacorp.com/es/lista-de-servomotores/amp/"}
+      ]
+    },
+    "MG90S": {
+      "manufacturer": "TowerPro",
+      "type": "metal-gear micro servo",
+      "is_standard": false,
+      "mass_g": 13.4,
+      "envelope_mm": {"length": 22.8, "width": 12.2, "height": 28.5},
+      "drawing_width_mm": 12.4,
+      "mounting": {
+        "layout": "Two ears with one hole each",
+        "hole_count": 2,
+        "flange_span_mm": 32.1,
+        "hole_pitch_mm": {"along_body": 27.5},
+        "pitch_basis": "AranaCorp interface reference. The TowerPro outline dimensions list the ear span but give no numerical hole pitch."
+      },
+      "output": {"type": "splined horn", "spline_teeth": 20, "basis": "ServoDatabase TowerPro reference. TinyTronics lists a 21T TianKongRC compatible model."},
+      "fit_clearance_fdm_mm": {"coupon_cavity_per_side": [0.15, 0.25], "coupon_clearance_hole_diameter_addition": [0.10, 0.30]},
+      "verify_note": "Check the supplied horn and its retaining screw, case width, ear centers and cable exit on the actual batch or compatible unit. Apply the coupon allowances to the measured cavity and already sized clearance holes.",
+      "sources": [
+        {"title": "TowerPro MG90S specifications and configuration table", "url": "https://towerpro.com.tw/product/mg90s-3/"},
+        {"title": "AranaCorp servo interface reference, MG90S", "url": "https://www.aranacorp.com/es/lista-de-servomotores/amp/"},
+        {"title": "ServoDatabase TowerPro MG90S spline reference", "url": "https://servodatabase.com/servo/towerpro/mg90s"},
+        {"title": "TinyTronics TianKongRC MG90S compatible unit", "url": "https://www.tinytronics.nl/en/mechanics-and-actuators/motors/servomotors/mg90s-mini-servo"}
+      ]
+    },
+    "STS3215": {
+      "manufacturer": "FEETECH",
+      "variant": "ST-3215-C001, drawing A/1",
+      "type": "serial bus servo with opposed drive and support interfaces",
+      "is_standard": false,
+      "envelope_mm": {"length": 45.2, "width": 24.7, "height": 35.0},
+      "drawing_envelope_mm": {"width": 24.73, "length": 45.23, "axis_stack": 36.5},
+      "mounting": {
+        "housing": {
+          "hole_count": 8,
+          "screw_callout": "PA2.0 self-tapping",
+          "hole_pitch_mm": null,
+          "compatible_pitch_reference_mm": {
+            "drive_face": {"along_body": 20.7, "across_body": 20.5},
+            "connector_face": {"along_body": 24.45, "across_body": 20.5}
+          }
+        },
+        "horn_flange": {"hole_count": 4, "thread": "M3", "pitch_circle_diameter_mm": 14.0, "angle_increment_deg": 90, "outside_diameter_mm": 19.95},
+        "pitch_basis": "FEETECH A/1 p. 6 shows the casing pattern without center-to-center dimensions. P. 7 dimensions the output and support horn patterns. The housing reference comes from the Waveshare ST3215 PDF and DXF dated 2022-06-08, titled SCS215. Verify that pattern on the selected C001 before drilling."
+      },
+      "output": {
+        "type": "one powered spline with coaxial passive support",
+        "spline_teeth": 25,
+        "spline_outer_diameter_mm": 5.9,
+        "horn_retaining_screw": "M3 x 6",
+        "support_pivot_diameter_mm": 6.0,
+        "support_horn_bore_mm": 6.05
+      },
+      "fit_clearance_fdm_mm": {"coupon_cavity_per_side": [0.15, 0.25], "coupon_clearance_hole_diameter_addition": [0.10, 0.30]},
+      "verify_note": "Verify the SKU, housing hole centers, horn hardware and cable keep-out on the actual batch or compatible unit. Use the actual case pattern for fixed brackets and confirm horn availability. Apply the coupon allowances to the measured cavity and already sized clearance holes.",
+      "sources": [
+        {"title": "FEETECH STS3215 C001 specification A/1, pp. 4, 6 and 7, Seeed mirror", "url": "https://files.seeedstudio.com/wiki/reComputer-Jetson/lerobot/STS3215-C001-20230624.pdf#page=6"},
+        {"title": "Waveshare ST3215 DXF and PDF drawings, compatible housing pattern", "url": "https://docs.waveshare.com/ST3215_Servo/Resources-And-Documents"}
+      ]
+    },
+    "NEMA17": {
+      "manufacturer_reference": "MotionKing 17H2A series",
+      "type": "42 mm frame stepper motor reference",
+      "is_standard": false,
+      "envelope_mm": {"face_width_max": 42.3, "face_height_max": 42.3, "body_length": null},
+      "mounting": {
+        "layout": "Square front face with blind tapped holes",
+        "hole_count": 4,
+        "thread": "M3",
+        "hole_pitch_mm": {"horizontal": 31.0, "vertical": 31.0},
+        "hole_pitch_tolerance_mm": 0.1,
+        "minimum_thread_depth_mm": 4.5,
+        "locating_boss_diameter_mm": 22.0,
+        "locating_boss_height_mm": 2.0
+      },
+      "output": {"type": "shaft for a separate coupler", "shaft_diameter_mm": 5.0, "reference_shaft_projection_mm": 24.0},
+      "fit_clearance_fdm_mm": {"coupon_cavity_per_side": [0.15, 0.25], "coupon_clearance_hole_diameter_addition": [0.10, 0.30]},
+      "verify_note": "Choose a specific motor and check its body length, shaft, pilot boss, thread engagement and wire exit on the actual batch or compatible unit. Use the listed coupon allowances for a removable cavity and already sized clearance holes. Calibrate the locating bore separately.",
+      "sources": [
+        {"title": "MotionKing HB Stepper Motor Catalog MK1301 Rev.05, 17H2A dimension drawing, Distrelec mirror", "url": "https://media.distrelec.com/Web/Downloads/_t/ds/17H2A_eng_tds.pdf"}
+      ]
+    }
   }
 }
