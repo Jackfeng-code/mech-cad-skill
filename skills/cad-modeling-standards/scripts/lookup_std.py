@@ -102,7 +102,7 @@ def pin(data, args):
     diameter = positive_decimal(args.dia)
     key = next((size for size in table["rows"] if diameter == Decimal(size)), args.dia)
     row = table_row(table["rows"], key)
-    return {**metadata(table), "type": args.type, "nominal_diameter_mm": float(diameter), "dimensions": row}
+    return {**metadata(table, args.std), "type": args.type, "nominal_diameter_mm": float(diameter), "dimensions": row}
 
 
 def insert(table, args):
@@ -160,6 +160,7 @@ def arguments(argv):
     pin_cmd = commands.add_parser("pin", help="parallel dowel pins")
     pin_cmd.add_argument("dia", help="nominal diameter in mm")
     pin_cmd.add_argument("--type", choices=("unhardened", "hardened"), default="unhardened")
+    pin_cmd.add_argument("--std", choices=("gbt", "iso"), default=None)
     insert_cmd = commands.add_parser("insert", help="supplier heat-set insert references")
     insert_cmd.add_argument("size")
     insert_cmd.add_argument("--vendor", choices=("ruthex", "cnc_kitchen", "generic"), default="generic")

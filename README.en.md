@@ -6,32 +6,33 @@
 
 **Catch assembly clashes and thin walls in AI-generated parts before you print or machine them.** This [Agent Skill](https://agentskills.io/specification) combines an adaptive CAD harness, deterministic standards lookup, and STEP/STL audits.
 
-![Group B desktop arm with front, top, right and isometric views](docs/assets/desktop_arm_4view.png)
+![Skill v1.8.0 desktop 4-DOF arm shown in side-by-side front-right and rear-left isometric views](docs/assets/desktop_arm_dual_iso.png)
+
+![Coaxial exploded assembly view of the desktop 4-DOF arm with dashed trace lines and ISO 6433 magnetic-line callout balloons](docs/assets/desktop_arm_exploded.png)
 
 <details>
-<summary>Axis section through y = 0 mm</summary>
+<summary>Engineering four-view drawing (stepped semantic palette + dual-light shading)</summary>
 
-![Group B desktop arm section through the yaw axis, retaining y ≥ 0 mm](docs/assets/desktop_arm_axis_section.png)
+![Desktop 4-DOF arm with front, top, right, and isometric views](docs/assets/desktop_arm_4view.png)
 
 </details>
 
 ## Blind A/B benchmark · 4-DOF desktop arm
 
-Two actual design runs used the same two-sentence Chinese prompt and the same model at Medium, with no preset design choices. The Skill was loaded only in Group B. The images use all 36 assembly-position STL exports from Group B, rendered with `harness.py render --palette semantic --clean`.
+Both design runs used the same brief Chinese prompt in Google Antigravity desktop with zero preset geometry or architecture. The Skill (`v1.8.0`) was loaded only in Group B. The visuals above are rendered directly from all 28 assembly-position STLs of Group B (11 printed parts + 5 servos + 6 rolling bearings + 6 threadless simplified GB/T 70.1 fastener sets) via `harness.py render` using pure NumPy and Matplotlib.
 
-| Check | A · No Skill · DeskArm4 | B · Skill v1.7.1 · desktop_arm_v1 |
+| Check | A · No Skill (baseline) | B · Skill v1.8.0 (Antigravity run) |
 | --- | --- | --- |
-| Actuators | 5 × Hitec HS-645MG | 4 × MG996R + 1 × SG90 |
-| Joint support | Shoulder bearing only. J3 and J4 are cantilevered from the servo side. | Rolling support on J1–J4. J1 uses a 6808-ZZ yaw bearing. J2–J4 use bilateral support with one 625-ZZ opposite the drive on each joint. |
-| Standards | Generic fastener sizes with no standard IDs | GB/T 70.1 fasteners and GB/T 5277 clearance-hole basis |
-| Sampled print wall thickness | **5/19 STL parts FAIL** below 1.2 mm. Minimum **0.051 mm**. | **13/13 STL parts PASS** with 0 failures. Minimum **1.60 mm**, with load-bearing arm parts at **≥ 1.75 mm**. |
-| Static interference | — | **0 pairwise volume interferences** across 36 STEP solids (630 pairs). |
-| Sampled travel | — | **82 assembly poses** with zero collisions at a 0.01 mm³ reporting threshold. **21 linear samples per jaw** passed. |
+| Actuators & axial chain | No off-the-shelf reference solids; axial stack unclosed | 3 × MG996R + 2 × MG90S with **J1–J5 axial stacks closed** (actuators & hardware modeled into assembly) |
+| Joint bearings & standards | **0 bearings, 0 standards** | **6 × GB/T 276 rolling bearings** (608 / 605 / 604) + **6 × GB/T 70.1 simplified fastener sets** |
+| Sampled print wall thickness | **4/10 STL parts FAIL** (< 1.2 mm), minimum **0.52 mm** | **11/11 STL parts PASS**, 0 FAIL, minimum **1.30 mm** |
+| Static interference | No full-assembly clash closure | **OCCT 176/176 pairs, 0 interferences** (including `--obstacle` hardware & bidirectional connectivity) |
+| Sampled travel | **0 motion sweeps** | **7 STEP motion sweeps all PASS** |
 
-Both groups were rechecked per unique print STL using the same `check.py --measure-wall --process FDM --material PLA` command. The 13/13 result covers wall thickness. Group B's static audit retained 26 contact or near-contact pairs for review. Dashes mark checks without a matched result for Group A. Physical fit, load capacity, and unsampled travel remain to be verified.
+Both groups were audited per unique printed STL with the same `check.py --measure-wall --process FDM --material PLA` command; Group B static and motion checks ran via `harness.py audit` in a standalone OCCT/CAD Python environment. Physical fit tolerances, structural load capacity, and unsampled travel between discrete steps still require physical verification during prototyping.
 
 - **Metric (GB/T & ISO)** fasteners and fits, with relevant metric DIN references. An explicit standard choice takes priority. Otherwise Chinese requests default to GB/T, and English requests default to ISO and applicable DIN. Geometry uses mm, right-handed coordinates, and +Z as the default print direction.
-- **Headless visual QA** with role-based colors, `--clean` for white presentation views, and `--section` for plane clipping. Use `--palette indexed` for the original cycling palette.
+- **Headless industrial visual QA** with stepped role-based colors (matching symmetric left/right pairs) and dual-light hemisphere shading, supporting `--clean` four-views, `--dual-iso` front-right/rear-left showcase views, `--explode` / `--explode-plan` coaxial exploded views (with dashed trace lines and ISO 6433 magnetic-line callout balloons), and `--section` plane clipping. Use `--palette indexed` for the original cycling palette.
 
 ## When to use
 
@@ -47,7 +48,7 @@ Use the Skill to design a custom bracket, housing, or fixture, check FDM/CNC man
 | CadQuery | Headless Python | STEP, STL |
 | FreeCADCmd | Headless CLI | STEP, STL |
 | OpenSCAD | Headless CLI | STL |
-| SolidWorks | VBA macro or COM | STEP, STL |
+| SolidWorks | VBA macro or COM / `sw_bridge.py` native packaging | STEP, STL, `.SLDPRT`/`.SLDASM` |
 | Siemens NX / UG | NX Open journal CLI via `run_journal` | STEP, STL |
 
 The STL-only fallback accepts existing meshes. Run external CAD and Python CAD in separate processes, using mm and common assembly coordinates at handoff. Keep FreeCAD's bundled Python out of `PYTHONPATH`. Use the detected `cad_executable` for STEP audits.
@@ -96,7 +97,7 @@ In Codex, invoke `$cad-modeling-standards`. For another compatible client, use i
 
 ### Google Antigravity desktop
 
-Copy the complete `skills/cad-modeling-standards` folder to one of these locations.
+Copy the complete `skills/cad-modeling-standards` folder to one of these locations (**on Windows, copy the folder physically instead of creating a cross-drive Junction**, because cross-drive Junctions are skipped by Antigravity's skill scanner).
 
 - Project scope uses `<workspace>/.agents/skills/cad-modeling-standards/`. The legacy `.agent/skills/` folder is also supported.
 - Global scope uses `~/.gemini/config/skills/cad-modeling-standards/`.
@@ -128,7 +129,7 @@ The audit writes `audit_report.json` with exit codes `0` (PASS), `1` (FAIL), and
 
 `env` reuses a user-level cache. Use `env --refresh` when tools change and `env --help` for registration options. [Command reference](skills/cad-modeling-standards/references/check.md)
 
-The v1.7.1 local regression passed **90/90** cases in standalone CAD Python and **84/84** with the Python 3.12 minimal dependency profile used by GitHub Actions. The PCB demo passed in both environments, including `--step` in CAD Python. [Self-test log](skills/cad-modeling-standards/tests/selftest.log)
+The v1.8.0 local regression passed **102/102** cases in standalone CAD Python and **95/95** with the Python 3.12 minimal dependency profile used by GitHub Actions, plus live Windows SolidWorks 2024 smoke verification for `sw package`, `interference`, and `views`. The PCB demo passed in both environments, including `--step` in CAD Python. [Self-test log](skills/cad-modeling-standards/tests/selftest.log)
 
 ## PCB assembly views
 
@@ -216,7 +217,8 @@ The `y=0` section opens the enclosure at its center so the board and cavity edge
     │   ├── check_motion.py
     │   ├── harness.py
     │   ├── lookup_std.py
-    │   └── render_views.py
+    │   ├── render_views.py
+    │   └── sw_bridge.py
     └── tests/
         ├── selftest.py
         └── selftest.log

@@ -6,8 +6,8 @@ from math import hypot, isfinite, radians, remainder, sin
 from pathlib import Path
 import sys
 
-from check import (EXIT_CODES, FAIL, PASS, REVIEW, backend_diagnostics, json_metric,
-                   load, np, pair, resolve_input)
+from check import (EXIT_CODES, FAIL, PASS, REVIEW, STEP_BACKEND_HINT, backend_diagnostics, json_metric,
+                   load, load_obstacle, np, pair, resolve_input)
 
 
 SEVERITY = {PASS: 0, REVIEW: 1, FAIL: 2}
@@ -65,15 +65,43 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
+MULTI_SOLID_HINTS = ("expected one valid STEP solid per file", "multiple disconnected shells", "export one solid per STL")
+
+
 def load_group(paths, group, report, checked, unchecked):
     parts = []
     for i, path in enumerate(paths, 1):
         label = f"{i}:{path.name}"
         key = f"geometry_{group}_{i}"
+        resolved = resolve_input(path)
         try:
-            part = load(resolve_input(path), fdm=False)
+            part = load(resolved, fdm=False)
+        except ValueError as exc:
+            if any(hint in str(exc) for hint in MULTI_SOLID_HINTS):
+                try:
+                    part = load_obstacle(resolved)
+                except Exception as obs_exc:
+                    is_skipped = STEP_BACKEND_HINT in str(obs_exc)
+                    if is_skipped:
+                        report["backend_skipped"] = True
+                    prefix = "BACKEND_SKIPPED: " if is_skipped else ""
+                    report["diagnostics"].append({"target": f"{group}:{label}", "detail": f"{prefix}{obs_exc}"})
+                    unchecked.add(key)
+                    part = None
+                else:
+                    checked.add(key)
+                    if part[4]:
+                        report["diagnostics"].append({"target": f"{group}:{label}", "detail": part[3]})
+            else:
+                report["diagnostics"].append({"target": f"{group}:{label}", "detail": str(exc)})
+                unchecked.add(key)
+                part = None
         except Exception as exc:  # Invalid input or unavailable optional backend.
-            report["diagnostics"].append({"target": f"{group}:{label}", "detail": str(exc)})
+            is_skipped = STEP_BACKEND_HINT in str(exc)
+            if is_skipped:
+                report["backend_skipped"] = True
+            prefix = "BACKEND_SKIPPED: " if is_skipped else ""
+            report["diagnostics"].append({"target": f"{group}:{label}", "detail": f"{prefix}{exc}"})
             unchecked.add(key)
             part = None
         else:
@@ -112,6 +140,11 @@ def transform_step(shape, rotation, offset):
 def transform_part(part, rotation, offset):
     old_low, _, solid_or_planes, summary, warning, mesh, metrics = part
     if mesh is None:
+        if isinstance(solid_or_planes, list):
+            moved_entries = [transform_step(entry[2], rotation, offset) for entry in solid_or_planes]
+            low = np.min([item[0] for item in moved_entries], axis=0)
+            high = np.max([item[1] for item in moved_entries], axis=0)
+            return low, high, moved_entries, summary, warning, None, metrics
         low, high, solid = transform_step(solid_or_planes, rotation, offset)
         return low, high, solid, summary, warning, None, metrics
 
@@ -235,6 +268,9 @@ def write_text(report):
                   f"moving={case['moving']} fixed={case['fixed']} {case['detail']}")
     counts = [sum(sample["status"] == status for sample in report["samples"]) for status in (PASS, FAIL, REVIEW)]
     print(f"samples={len(report['samples'])} pass={counts[0]} fail={counts[1]} review={counts[2]}")
+    if report.get("backend_skipped"):
+        print("WARNING BACKEND_SKIPPED: STEP motion inputs were not checked because build123d/cadquery is unavailable.",
+              file=sys.stderr)
     print("RESULT", report["status"], "checked=" + ",".join(report["checked"] or ["none"]),
           "unchecked=" + ",".join(report["unchecked"]))
 
@@ -243,7 +279,7 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     end = argv.index("--") if "--" in argv else len(argv)
     as_json = "--json" in argv[:end]
-    report = {"schema_version": 1, "joint": None, "axis": None, "origin": [0.0, 0.0, 0.0],
+    report = {"schema_version": 1, "backend_skipped": False, "joint": None, "axis": None, "origin": [0.0, 0.0, 0.0],
               "range": None, "unit": None, "steps": None, "allow_contact": False, "inputs": {},
               "first_collision": None, "worst_case": None, "samples": [], "diagnostics": [],
               "checked": [], "unchecked": sorted((*OUT_OF_SCOPE, "motion_samples")), "limitation": LIMITATION}

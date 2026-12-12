@@ -1,27 +1,44 @@
-"""Render STL parts in common assembly coordinates to a four-view PNG."""
+"""Render STL parts in common assembly coordinates to four-view, dual-isometric, or exploded PNGs."""
 import argparse
-from math import isfinite
+import json
+from math import cos, isfinite, radians, sin
 from pathlib import Path
 import re
 import sys
 
 PALETTE = ("#587991", "#a2adb7", "#af7957", "#a09485",
            "#497977", "#97646a", "#7b845f", "#776780")
+
+# Stepped industrial semantic palette: preserves clear role grouping while distinguishing adjacent parts.
 SEMANTIC_PALETTE = {
-    "structure": ("Structure", "#587991"),
-    "end_effector": ("End effector", "#238e83"),
-    "crank": ("Crank / linkage", "#db884b"),
-    "drive": ("Drive", "#363c44"),
-    "hardware": ("Hardware", "#b9c3cb"),
+    "structure": ("Structure", ("#3B4252", "#D0D7DE", "#4E6E8E", "#64748B", "#94A3B8")),
+    "end_effector": ("End effector", ("#1F8A70", "#D97736", "#2A9D8F")),
+    "crank": ("Crank / linkage", ("#D97736", "#E09F3E", "#C86D3B")),
+    "drive": ("Drive", ("#262A32",)),
+    "hardware": ("Hardware", ("#B8C2CC",)),
 }
+
+# Representative swatch used when roles are grouped in a clean summary legend.
+SEMANTIC_LEGEND_SWATCH = {
+    "structure": "#4E6E8E",
+    "end_effector": "#1F8A70",
+    "crank": "#D97736",
+    "drive": "#262A32",
+    "hardware": "#B8C2CC",
+}
+
 ROLE_KEYWORDS = (
     ("structure", {"frame", "bracket", "mount", "seat", "housing", "holder", "fork", "deck", "support", "cover", "cap"}),
-    ("hardware", {"metal", "hardware", "fastener", "screw", "bolt", "nut", "bearing", "shaft", "horn", "washer",
-                  "shim", "spacer", "pivot", "pin", "rod", "follower", "bushing", "coupler", "spline"}),
+    ("hardware", {"metal", "hardware", "fastener", "fasteners", "screw", "screws", "bolt", "bolts",
+                  "nut", "nuts", "bearing", "bearings", "shaft", "horn", "washer", "washers",
+                  "shim", "spacer", "pivot", "pin", "pins", "rod", "follower", "bushing", "coupler", "spline"}),
     ("drive", {"drive", "servo", "servomotor", "motor", "stepper", "actuator", "mg996r", "sg90", "mg90s", "sts3215", "nema17"}),
-    ("crank", {"crank", "linkage"}),
+    ("crank", {"crank", "linkage", "pinion", "rack", "gear"}),
     ("end_effector", {"effector", "gripper", "jaw", "finger", "claw"}),
 )
+
+ANCHOR_KEYWORDS = {"base", "housing", "frame", "chassis", "pedestal"}
+SYMMETRIC_SUFFIX_RE = re.compile(r"_(?:left|right|l|r)$")
 
 
 def part_role(path):
@@ -30,19 +47,56 @@ def part_role(path):
     return next((role for role, keywords in ROLE_KEYWORDS if words & keywords), "structure")
 
 
-def part_style(paths, palette_mode):
+def symmetric_group_key(path):
+    """Return a shared key for symmetric left/right part pairs (stripping optional numeric prefix & side suffix)."""
+    stem = path.stem.casefold()
+    stripped = SYMMETRIC_SUFFIX_RE.sub("", stem)
+    if stripped == stem:
+        return None
+    return re.sub(r"^\d+_", "", stripped)
+
+
+def part_style(paths, palette_mode, clean=False, *, numbered=False):
     roles = []
     if palette_mode == "semantic":
         roles = [part_role(path) for path in paths]
-        colors = [SEMANTIC_PALETTE[role][1] for role in roles]
+        role_counts = {}
+        symmetric_colors = {}
+        colors = []
+        for path, role in zip(paths, roles):
+            steps = SEMANTIC_PALETTE[role][1]
+            sym_key = symmetric_group_key(path)
+            if sym_key is not None and (role, sym_key) in symmetric_colors:
+                color = symmetric_colors[(role, sym_key)]
+            else:
+                idx = role_counts.get(role, 0)
+                color = steps[idx % len(steps)]
+                role_counts[role] = idx + 1
+                if sym_key is not None:
+                    symmetric_colors[(role, sym_key)] = color
+            colors.append(color)
     else:
         colors = [PALETTE[i % len(PALETTE)] for i in range(len(paths))]
-    if roles and len(paths) > 12:
+
+    if numbered:
+        legend = [(f"{i}: {path.stem}", color) for i, (path, color) in enumerate(zip(paths, colors), 1)]
+    elif roles and (clean or len(paths) > 12):
         present = set(roles)
-        legend = [(title, color) for role, (title, color) in SEMANTIC_PALETTE.items() if role in present]
+        legend = [(title, SEMANTIC_LEGEND_SWATCH[role])
+                  for role, (title, _) in SEMANTIC_PALETTE.items() if role in present]
     else:
         legend = [(f"{i}: {path.name}", color) for i, (path, color) in enumerate(zip(paths, colors), 1)]
     return colors, legend
+
+
+def legend_columns(legend, clean=False, fig_width=11.0):
+    if not legend:
+        return 1
+    max_label = max(len(label) for label, _ in legend)
+    capacity = int(round(fig_width * 10.0))
+    max_by_width = max(1, capacity // max(max_label + 6, 1))
+    cap = 5 if (clean or fig_width >= 13.0) else 4
+    return min(cap, len(legend), max_by_width)
 
 
 def parse_section(value):
@@ -57,6 +111,233 @@ def parse_section(value):
     except ValueError:
         pass
     raise argparse.ArgumentTypeError("expected AXIS=VALUE or -AXIS=VALUE with x, y or z and a finite value")
+
+
+def positive_float(value):
+    try:
+        number = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected a positive number") from None
+    if not isfinite(number) or number <= 0:
+        raise argparse.ArgumentTypeError("expected a finite positive number")
+    return number
+
+
+def camera_basis(az_deg, el_deg):
+    """Build a right-handed (right, up, toward_camera) basis where az=0 looks from -Y (Front) and +Z is world up."""
+    import numpy as np
+
+    az = radians(az_deg)
+    el = radians(el_deg)
+    toward_camera = np.array([sin(az) * cos(el), -cos(az) * cos(el), sin(el)], dtype=float)
+    toward_camera /= np.linalg.norm(toward_camera)
+    world_up = np.array([0.0, 0.0, 1.0])
+    right = np.cross(world_up, toward_camera)
+    norm_r = np.linalg.norm(right)
+    if norm_r < 1e-9:
+        right = np.array([1.0, 0.0, 0.0])
+    else:
+        right /= norm_r
+    up = np.cross(toward_camera, right)
+    up /= np.linalg.norm(up)
+    return right, up, toward_camera
+
+
+def shade_faces(visible_colors, visible_normals, right, up, toward_camera):
+    """Dual-light hemisphere shading (studio key + cool bottom/side fill + subtle Blinn-Phong specular)."""
+    import numpy as np
+
+    key_dir = 0.38 * right + 0.56 * up + 0.74 * toward_camera
+    key_dir /= np.linalg.norm(key_dir)
+    fill_dir = -0.45 * right - 0.55 * up + 0.70 * toward_camera
+    fill_dir /= np.linalg.norm(fill_dir)
+    half_vec = key_dir + toward_camera
+    half_vec /= np.linalg.norm(half_vec)
+
+    ndotl_key = np.clip(visible_normals @ key_dir, 0.0, 1.0)
+    ndotl_fill = np.clip(visible_normals @ fill_dir, 0.0, 1.0)
+    hemi = 0.5 + 0.5 * (visible_normals @ up)
+
+    ambient = 0.34 + 0.08 * hemi
+    key_term = 0.50 * ndotl_key
+    cool_fill = np.array([0.88, 0.94, 1.04]) * (0.18 * ndotl_fill)[:, None]
+    spec = (np.clip(visible_normals @ half_vec, 0.0, 1.0) ** 28) * 0.16
+
+    lit = visible_colors * ((ambient + key_term)[:, None] + cool_fill) + spec[:, None]
+    return np.clip(lit, 0.0, 1.0)
+
+
+def orthogonal_path(start, end):
+    """Build an axis-aligned polyline from start to end without diagonal shortcuts."""
+    import numpy as np
+
+    pts = [np.asarray(start, dtype=float)]
+    cur = pts[0].copy()
+    delta = np.asarray(end, dtype=float) - cur
+    # Order steps Z -> X -> Y for clean vertical lift then lateral separation.
+    for axis in (2, 0, 1):
+        if abs(delta[axis]) > 1e-6:
+            cur = cur.copy()
+            cur[axis] += delta[axis]
+            pts.append(cur)
+    return pts
+
+
+def resolve_explode_plan(parts, plan_path):
+    """Resolve hierarchical per-part offsets and orthogonal trace paths from an explode plan JSON."""
+    import numpy as np
+
+    path = Path(plan_path)
+    if not path.is_file():
+        raise ValueError(f"explode plan not found: {plan_path}")
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"invalid explode plan JSON: {exc}") from None
+
+    view_cfg = raw.get("view", {}) if isinstance(raw, dict) else {}
+    raw_parts = raw.get("parts", raw) if isinstance(raw, dict) else raw
+    spec_by_key = {}
+    if isinstance(raw_parts, dict):
+        for name, cfg in raw_parts.items():
+            if not isinstance(cfg, dict):
+                raise ValueError(f"explode plan entry for {name!r} must be a JSON object")
+            spec_by_key[str(name).casefold()] = cfg
+    elif isinstance(raw_parts, list):
+        for item in raw_parts:
+            if not isinstance(item, dict) or "part" not in item:
+                raise ValueError("explode plan list items must be objects with a 'part' key")
+            spec_by_key[str(item["part"]).casefold()] = item
+    else:
+        raise ValueError("explode plan must be a JSON object or list")
+
+    # Map every input part by both filename and stem (case-insensitive).
+    lookup = {}
+    stems = []
+    for idx, (p, _) in enumerate(parts):
+        stems.append(p.stem)
+        lookup[p.name.casefold()] = idx
+        lookup[p.stem.casefold()] = idx
+
+    local_offsets = [np.zeros(3, dtype=float) for _ in parts]
+    parents = [None for _ in parts]
+    traces_enabled = [True for _ in parts]
+
+    for idx, (p, _) in enumerate(parts):
+        cfg = spec_by_key.get(p.name.casefold()) or spec_by_key.get(p.stem.casefold())
+        if cfg is None:
+            continue
+        off = cfg.get("offset_mm", [0.0, 0.0, 0.0])
+        if not isinstance(off, (list, tuple)) or len(off) != 3 or not all(isfinite(float(v)) for v in off):
+            raise ValueError(f"invalid offset_mm for {p.name}: expected 3 finite numbers")
+        local_offsets[idx] = np.array([float(v) for v in off], dtype=float)
+        traces_enabled[idx] = bool(cfg.get("trace", True))
+        parent_ref = cfg.get("parent")
+        if parent_ref is not None:
+            pkey = str(parent_ref).casefold()
+            if pkey not in lookup:
+                raise ValueError(f"explode plan parent {parent_ref!r} for {p.name} not found in input STLs")
+            parents[idx] = lookup[pkey]
+
+    # Resolve cumulative parent-child offsets with cycle detection.
+    total_offsets = [None for _ in parts]
+
+    def resolve_index(i, visiting):
+        if total_offsets[i] is not None:
+            return total_offsets[i]
+        if i in visiting:
+            raise ValueError(f"cyclic parent reference in explode plan involving {stems[i]!r}")
+        visiting.add(i)
+        parent_idx = parents[i]
+        base = resolve_index(parent_idx, visiting) if parent_idx is not None else np.zeros(3, dtype=float)
+        total_offsets[i] = base + local_offsets[i]
+        visiting.remove(i)
+        return total_offsets[i]
+
+    for i in range(len(parts)):
+        resolve_index(i, set())
+
+    trace_polylines = []
+    for i, (_, faces) in enumerate(parts):
+        if not traces_enabled[i] or np.linalg.norm(local_offsets[i]) <= 1e-6:
+            continue
+        anchor = faces.reshape(-1, 3).mean(axis=0)
+        parent_off = total_offsets[parents[i]] if parents[i] is not None else np.zeros(3, dtype=float)
+        start = anchor + parent_off
+        end = anchor + total_offsets[i]
+        trace_polylines.append(orthogonal_path(start, end))
+
+    az_deg = float(view_cfg.get("az_deg", 45.0))
+    el_deg = float(view_cfg.get("el_deg", 28.0))
+    return total_offsets, trace_polylines, (az_deg, el_deg)
+
+
+def compute_auto_explode(parts, factor):
+    """Compute orthogonal-axis-snapped explosion offsets relative to a fixed anchor/base part."""
+    import numpy as np
+
+    boxes = []
+    centers = []
+    volumes = []
+    for _, faces in parts:
+        pts = faces.reshape(-1, 3)
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        boxes.append((lo, hi))
+        centers.append(0.5 * (lo + hi))
+        ext = np.maximum(hi - lo, 1e-3)
+        volumes.append(float(ext[0] * ext[1] * ext[2]))
+
+    all_lo = np.min([b[0] for b in boxes], axis=0)
+    all_hi = np.max([b[1] for b in boxes], axis=0)
+    asm_span = np.maximum(all_hi - all_lo, 1.0)
+
+    # Pick anchor part: prefer base/housing/frame keyword, then lowest min_Z, then largest volume.
+    def anchor_key(i):
+        words = set(re.findall(r"[a-z0-9]+", parts[i][0].stem.casefold()))
+        has_kw = 0 if (words & ANCHOR_KEYWORDS) else 1
+        return (has_kw, round(float(boxes[i][0][2]), 1), -volumes[i])
+
+    anchor_idx = min(range(len(parts)), key=anchor_key)
+    anchor_lo, anchor_hi = boxes[anchor_idx]
+    anchor_center = centers[anchor_idx]
+
+    # Snap every non-anchor part strictly to its dominant principal orthogonal axis (+/-X, +/-Y, +/-Z).
+    groups = {}
+    for i in range(len(parts)):
+        if i == anchor_idx:
+            continue
+        delta = centers[i] - anchor_center
+        axis = int(np.argmax(np.abs(delta)))
+        if abs(delta[axis]) < 1e-6:
+            axis, sign = 2, 1
+        else:
+            sign = 1 if delta[axis] >= 0 else -1
+        groups.setdefault((axis, sign), []).append(i)
+
+    offsets = [np.zeros(3, dtype=float) for _ in parts]
+    trace_polylines = []
+    for (axis, sign), indices in groups.items():
+        # Walk outward along the principal axis so exploded parts never overlap along that axis.
+        indices.sort(key=lambda idx: sign * centers[idx][axis])
+        gap = factor * max(10.0, 0.22 * float(asm_span[axis]))
+        frontier = float(anchor_hi[axis] if sign > 0 else anchor_lo[axis])
+        for idx in indices:
+            lo_i, hi_i = float(boxes[idx][0][axis]), float(boxes[idx][1][axis])
+            if sign > 0:
+                desired_lo = frontier + gap
+                shift = max(gap, desired_lo - lo_i)
+                frontier = hi_i + shift
+            else:
+                desired_hi = frontier - gap
+                shift = min(-gap, desired_hi - hi_i)
+                frontier = lo_i + shift
+            off = np.zeros(3, dtype=float)
+            off[axis] = shift
+            offsets[idx] = off
+            anchor_pt = centers[idx]
+            trace_polylines.append([anchor_pt, anchor_pt + off])
+
+    return offsets, trace_polylines, (45.0, 28.0)
 
 
 def clip_triangles(faces, owners, axis, level, negative):
@@ -230,7 +511,79 @@ def draw_depth_layers(ax, projected, shaded, segments, incidents):
     ax.imshow(image, extent=(xmin, xmax, ymin, ymax), origin="lower", interpolation="nearest", zorder=1)
 
 
-def render(parts, out, section=None, *, palette_mode="semantic", clean=False):
+def draw_magnetic_balloons(ax, part_anchors_2d, xlim, ylim):
+    """Draw ISO 6433 / SolidWorks magnetic-line numbered callout balloons along left and right margins."""
+    import numpy as np
+
+    xmin, xmax = xlim
+    ymin, ymax = ylim
+    span_x = max(xmax - xmin, 1.0)
+    span_y = max(ymax - ymin, 1.0)
+    mid_x = 0.5 * (xmin + xmax)
+
+    left_items = []
+    right_items = []
+    for number, (px, py) in part_anchors_2d:
+        (left_items if px < mid_x else right_items).append((number, px, py))
+
+    # Balance columns slightly if one side is heavily skewed, while preserving spatial side preference.
+    left_items.sort(key=lambda item: item[2], reverse=True)
+    right_items.sort(key=lambda item: item[2], reverse=True)
+
+    pad_x = 0.24 * span_x
+    elbow_x = 0.08 * span_x
+    x_left = xmin - 0.16 * span_x
+    x_right = xmax + 0.16 * span_x
+    pad_y = 0.06 * span_y
+    ax.set_xlim(xmin - pad_x, xmax + pad_x)
+    ax.set_ylim(ymin - pad_y, ymax + pad_y)
+
+    def _segments_cross(p1, p2, p3, p4):
+        def ccw(a, b, c):
+            return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        d1, d2 = ccw(p1, p2, p3), ccw(p1, p2, p4)
+        d3, d4 = ccw(p3, p4, p1), ccw(p3, p4, p2)
+        return ((d1 > 0 and d2 < 0) or (d1 < 0 and d2 > 0)) and ((d3 > 0 and d4 < 0) or (d3 < 0 and d4 > 0))
+
+    def place_column(items, x_col, side):
+        if not items:
+            return
+        n = len(items)
+        if n == 1:
+            ys = [items[0][2]]
+        else:
+            lo_y = ymin + 0.02 * span_y
+            hi_y = ymax - 0.02 * span_y
+            ys = list(np.linspace(hi_y, lo_y, n))
+        kx = x_col + (elbow_x if side == "left" else -elbow_x)
+        # Iteratively swap any two balloon slots whose angled leader segments intersect.
+        ordered = list(items)
+        for _ in range(n * 2):
+            swapped = False
+            for i in range(n):
+                for j in range(i + 1, n):
+                    a_pt, b_pt = (ordered[i][1], ordered[i][2]), (ordered[j][1], ordered[j][2])
+                    if _segments_cross(a_pt, (kx, ys[i]), b_pt, (kx, ys[j])):
+                        ordered[i], ordered[j] = ordered[j], ordered[i]
+                        swapped = True
+            if not swapped:
+                break
+        for (number, px, py), by in zip(ordered, ys):
+            ax.plot([px, kx, x_col], [py, by, by], color="#475569", linewidth=0.85, zorder=4)
+            ax.scatter([px], [py], s=14, facecolor="#334155", edgecolor="white", linewidth=0.6, zorder=5)
+            ax.text(
+                x_col, by, str(number),
+                ha="center", va="center", fontsize=8.5, fontweight="bold", color="#1E293B",
+                bbox={"boxstyle": "circle,pad=0.28", "facecolor": "white", "edgecolor": "#334155", "linewidth": 0.95},
+                zorder=6,
+            )
+
+    place_column(left_items, x_left, "left")
+    place_column(right_items, x_right, "right")
+
+
+def render(parts, out, section=None, *, palette_mode="semantic", clean=False,
+           dual_iso=False, explode_factor=None, explode_plan=None):
     import numpy as np
     import matplotlib
 
@@ -239,11 +592,33 @@ def render(parts, out, section=None, *, palette_mode="semantic", clean=False):
     from matplotlib.colors import to_rgb
     from matplotlib.patches import Patch
 
-    count = len(parts)
-    part_colors, legend = part_style([path for path, _ in parts], palette_mode)
+    exploded = explode_plan is not None or explode_factor is not None
+    if exploded and section is not None:
+        raise ValueError("--section cannot be combined with --explode or --explode-plan")
+    if exploded and dual_iso:
+        raise ValueError("--dual-iso cannot be combined with --explode or --explode-plan")
+
+    trace_polylines = []
+    explode_view = (45.0, 28.0)
+    working_parts = parts
+    if explode_plan is not None:
+        offsets, trace_polylines, explode_view = resolve_explode_plan(parts, explode_plan)
+        working_parts = [(path, faces + off) for (path, faces), off in zip(parts, offsets)]
+    elif explode_factor is not None:
+        offsets, trace_polylines, explode_view = compute_auto_explode(parts, explode_factor)
+        working_parts = [(path, faces + off) for (path, faces), off in zip(parts, offsets)]
+
+    count = len(working_parts)
+    use_clean = clean or dual_iso or exploded
+    part_colors, legend = part_style(
+        [path for path, _ in working_parts],
+        palette_mode,
+        clean=use_clean,
+        numbered=exploded,
+    )
     palette = np.array([to_rgb(color) for color in part_colors])
-    faces = np.concatenate([faces for _, faces in parts])
-    owners = np.repeat(np.arange(count), [len(faces) for _, faces in parts])
+    faces = np.concatenate([faces for _, faces in working_parts])
+    owners = np.repeat(np.arange(count), [len(faces) for _, faces in working_parts])
     suffix = ""
     if section is not None:
         axis, level, negative = section
@@ -261,18 +636,47 @@ def render(parts, out, section=None, *, palette_mode="semantic", clean=False):
     normals = np.cross(faces[:, 1] - faces[:, 0], faces[:, 2] - faces[:, 0])
     lengths = np.linalg.norm(normals, axis=1, keepdims=True)
     normals /= np.where(lengths > 0, lengths, 1)
-    views = [
-        ("Front", (1, 0, 0), (0, 0, 1), "X", "Z"),
-        ("Top", (1, 0, 0), (0, 1, 0), "X", "Y"),
-        ("Right", (0, 1, 0), (0, 0, 1), "Y", "Z"),
-        ("Isometric", (1, 1, 0), (-1, 1, 2), "", ""),
-    ]
-    cols = min(5 if clean else 4, len(legend))
+
+    if exploded:
+        right, up, _ = camera_basis(*explode_view)
+        views = [("Exploded Assembly View", right, up, "", "")]
+        fig_width = 14.0
+        dpi = 180
+    elif dual_iso:
+        r_front, u_front, _ = camera_basis(45.0, 28.0)
+        r_rear, u_rear, _ = camera_basis(225.0, 28.0)
+        views = [
+            ("Front-Right Isometric", r_front, u_front, "", ""),
+            ("Rear-Left Isometric", r_rear, u_rear, "", ""),
+        ]
+        fig_width = 13.5
+        dpi = 180
+    else:
+        views = [
+            ("Front", (1, 0, 0), (0, 0, 1), "X", "Z"),
+            ("Top", (1, 0, 0), (0, 1, 0), "X", "Y"),
+            ("Right", (0, 1, 0), (0, 0, 1), "Y", "Z"),
+            ("Isometric", (1, 1, 0), (-1, 1, 2), "", ""),
+        ]
+        fig_width = 11.0
+        dpi = 160
+
+    cols = legend_columns(legend, clean=use_clean and not exploded, fig_width=fig_width)
     legend_rows = (len(legend) + cols - 1) // cols
-    height = (7.2 if clean else 8) + 0.34 * legend_rows
-    bottom = (0.26 * legend_rows + 0.15) / height
-    if clean:
-        fig = plt.figure(figsize=(11, height), dpi=160, facecolor="white")
+    base_height = 8.4 if exploded else 6.6 if dual_iso else (7.2 if clean else 8.0)
+    height = base_height + 0.34 * legend_rows
+    bottom = (0.28 * legend_rows + 0.16) / height
+
+    if exploded:
+        fig = plt.figure(figsize=(fig_width, height), dpi=dpi, facecolor="white")
+        grid = fig.add_gridspec(1, 1, left=0.03, right=0.97, top=0.935, bottom=bottom + 0.025)
+        axes = [fig.add_subplot(grid[0, 0])]
+    elif dual_iso:
+        fig = plt.figure(figsize=(fig_width, height), dpi=dpi, facecolor="white")
+        grid = fig.add_gridspec(1, 2, left=0.025, right=0.975, top=0.92, bottom=bottom + 0.025, wspace=0.06)
+        axes = [fig.add_subplot(grid[0, 0]), fig.add_subplot(grid[0, 1])]
+    elif clean:
+        fig = plt.figure(figsize=(fig_width, height), dpi=dpi, facecolor="white")
         grid = fig.add_gridspec(3, 2, width_ratios=(1, 2.05), left=0.034, right=0.975,
                                 top=0.935 if suffix else 0.945, bottom=bottom + 0.025,
                                 wspace=0.11, hspace=0.24)
@@ -281,8 +685,9 @@ def render(parts, out, section=None, *, palette_mode="semantic", clean=False):
         if suffix:
             fig.suptitle(suffix.strip()[1:-1].capitalize() + " mm", y=0.989, fontsize=12, color="#334454")
     else:
-        fig, axes = plt.subplots(2, 2, figsize=(11, height), dpi=160)
+        fig, axes = plt.subplots(2, 2, figsize=(fig_width, height), dpi=dpi)
         axes = axes.flat
+
     try:
         layers = []
         for ax, (title, right, up, xlabel, ylabel) in zip(axes, views):
@@ -291,21 +696,26 @@ def render(parts, out, section=None, *, palette_mode="semantic", clean=False):
             right /= np.linalg.norm(right)
             up /= np.linalg.norm(up)
             toward_camera = np.cross(right, up)
+            proj_mat = np.column_stack((right, up, toward_camera))
             mask = (normals @ toward_camera) > 1e-9
             if not np.any(mask):
                 mask[:] = True
             visible_faces, visible_colors, visible_normals = faces[mask], colors[mask], normals[mask]
-            projected = visible_faces @ np.column_stack((right, up, toward_camera))
-            intensity = 0.62 + 0.38 * np.abs(visible_normals @ toward_camera)
-            shaded = visible_colors * intensity[:, None]
+            projected = visible_faces @ proj_mat
+            shaded = shade_faces(visible_colors, visible_normals, right, up, toward_camera)
             segments, incidents = feature_segments(vertex_ids[mask], projected, visible_normals)
             layers.append((ax, projected, shaded, segments, incidents))
             ax.update_datalim(projected[:, :, :2].reshape(-1, 2))
+            if exploded and trace_polylines:
+                for poly in trace_polylines:
+                    pts2 = np.asarray(poly, dtype=float) @ proj_mat[:, :2]
+                    ax.update_datalim(pts2)
             ax.autoscale_view()
             ax.set_aspect("equal")
-            if clean:
+            if use_clean:
                 ax.set_facecolor("white")
-                ax.set_title(title, fontsize=11 if xlabel else 13, color="#334454", pad=4)
+                ax.set_title(title, fontsize=13 if (dual_iso or exploded or not xlabel) else 11,
+                             color="#1E293B", fontweight="semibold" if (dual_iso or exploded) else "normal", pad=6)
                 ax.set_axis_off()
             elif xlabel:
                 ax.set_title(title + suffix)
@@ -314,15 +724,30 @@ def render(parts, out, section=None, *, palette_mode="semantic", clean=False):
             else:
                 ax.set_title(title + suffix)
                 ax.set_axis_off()
-        handles = [Patch(facecolor=color, label=label) for label, color in legend]
-        fig.legend(handles=handles, loc="lower center", ncols=cols, frameon=False)
-        if not clean:
+
+            if exploded:
+                xlim, ylim = ax.get_xlim(), ax.get_ylim()
+                for poly in trace_polylines:
+                    pts2 = np.asarray(poly, dtype=float) @ proj_mat[:, :2]
+                    ax.plot(pts2[:, 0], pts2[:, 1], linestyle=(0, (4, 3)), linewidth=0.95,
+                            color="#64748B", alpha=0.82, zorder=2)
+                anchors = []
+                for idx, (_, pfaces) in enumerate(working_parts, 1):
+                    c3 = pfaces.reshape(-1, 3).mean(axis=0)
+                    c2 = c3 @ proj_mat[:, :2]
+                    anchors.append((idx, (float(c2[0]), float(c2[1]))))
+                draw_magnetic_balloons(ax, anchors, xlim, ylim)
+
+        handles = [Patch(facecolor=color, edgecolor="#475569", linewidth=0.4, label=label) for label, color in legend]
+        fig.legend(handles=handles, loc="lower center", ncols=cols, frameon=False,
+                   fontsize=8.5 if exploded else 9.5)
+        if not use_clean:
             fig.tight_layout(rect=(0, bottom, 1, 1))
         for layer in layers:
             layer[0].apply_aspect()
             draw_depth_layers(*layer)
         Path(out).parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(out, format="png", dpi=160)
+        fig.savefig(out, format="png", dpi=dpi)
     finally:
         plt.close(fig)
 
@@ -334,8 +759,15 @@ def main():
     parser.add_argument("--section", type=parse_section, metavar="AXIS=VALUE",
                         help="clip triangles to coordinates >= VALUE, or <= VALUE with -AXIS=VALUE")
     parser.add_argument("--palette", choices=("semantic", "indexed"), default="semantic",
-                        help="semantic part roles or the original indexed colors (default: semantic)")
+                        help="stepped semantic part roles or the original indexed colors (default: semantic)")
     parser.add_argument("--clean", action="store_true", help="white presentation layout with an enlarged isometric view")
+    parser.add_argument("--dual-iso", action="store_true",
+                        help="render side-by-side front-right and rear-left isometric views")
+    explode_group = parser.add_mutually_exclusive_group()
+    explode_group.add_argument("--explode", type=positive_float, metavar="FACTOR",
+                               help="auto orthogonal-axis exploded view (e.g. 0.45)")
+    explode_group.add_argument("--explode-plan", type=Path, metavar="PLAN_JSON",
+                               help="precise hierarchical coaxial exploded view from a JSON plan")
     argv = sys.argv[1:]
     # argparse otherwise treats values such as -z=45 as a new option.
     for i in range(len(argv) - 1, 0, -1):
@@ -362,7 +794,8 @@ def main():
             if not faces.size or not np.isfinite(faces).all():
                 raise ValueError(f"{path.name}: empty or nonfinite mesh")
             parts.append((path, faces))
-        render(parts, Path.cwd() / args.out, args.section, palette_mode=args.palette, clean=args.clean)
+        render(parts, Path.cwd() / args.out, args.section, palette_mode=args.palette, clean=args.clean,
+               dual_iso=args.dual_iso, explode_factor=args.explode, explode_plan=args.explode_plan)
     except (OSError, ValueError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1

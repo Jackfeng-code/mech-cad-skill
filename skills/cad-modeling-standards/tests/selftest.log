@@ -1,7 +1,7 @@
-CAD Modeling Standards v1.7.1 local acceptance
+CAD Modeling Standards v1.8.0 local acceptance
 Host platform: Windows
 
-=== Minimal Python (GitHub Actions dependency profile, local uv environment) ===
+=== Minimal Python (GitHub Actions dependency profile) ===
 Python 3.12.14 | numpy 2.5.5, matplotlib 3.11.2
 
 $ python skills/cad-modeling-standards/tests/selftest.py
@@ -20,28 +20,28 @@ scope=static units=mm geometry-only
 PASS 1:base.stl faces=12 edges=closed convex=yes
 PASS 2:hit.stl faces=12 edges=closed convex=yes
 FAIL 1:base.stl <> 2:hit.stl STL interference, surface sample inside other solid
-RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT FAIL checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=1
 CASE base.stl clear.stl
 scope=static units=mm geometry-only
 PASS 1:base.stl faces=12 edges=closed convex=yes
 PASS 2:clear.stl faces=12 edges=closed convex=yes
 PASS 1:base.stl <> 2:clear.stl AABB separated gap_lower_bound_mm=2
-RESULT PASS checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT PASS checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=0
 CASE base.stl touch.stl
 scope=static units=mm geometry-only
 PASS 1:base.stl faces=12 edges=closed convex=yes
 PASS 2:touch.stl faces=12 edges=closed convex=yes
 REVIEW 1:base.stl <> 2:touch.stl AABB contact or near contact
-RESULT REVIEW checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,pair_1_2_resolution,strength,tool_access,wall_extraction
+RESULT REVIEW checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,pair_1_2_resolution,strength,tool_access,wall_extraction
 exit=2
 CASE tetra.stl opposite.stl
 scope=static units=mm geometry-only
 PASS 1:tetra.stl faces=4 edges=closed convex=yes
 PASS 2:opposite.stl faces=4 edges=closed convex=yes
 PASS 1:tetra.stl <> 2:opposite.stl STL separated, narrow phase clear
-RESULT PASS checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT PASS checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=0
 CASE open.stl
 scope=static units=mm geometry-only
@@ -93,35 +93,35 @@ scope=static units=mm geometry-only
 PASS 1:l.stl faces=20 edges=closed convex=unverified
 PASS 2:l-hit.stl faces=20 edges=closed convex=unverified
 FAIL 1:l.stl <> 2:l-hit.stl STL interference, transverse triangle crossing
-RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT FAIL checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=1
 CASE l.stl l-clear.stl
 scope=static units=mm geometry-only
 PASS 1:l.stl faces=20 edges=closed convex=unverified
 PASS 2:l-clear.stl faces=20 edges=closed convex=unverified
 PASS 1:l.stl <> 2:l-clear.stl STL separated, narrow phase clear
-RESULT PASS checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT PASS checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=0
 CASE l.stl l-inside.stl
 scope=static units=mm geometry-only
 PASS 1:l.stl faces=20 edges=closed convex=unverified
 PASS 2:l-inside.stl faces=20 edges=closed convex=unverified
 FAIL 1:l.stl <> 2:l-inside.stl STL interference, surface sample inside other solid
-RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT FAIL checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=1
 CASE l.stl l-touch.stl
 scope=static units=mm geometry-only
 PASS 1:l.stl faces=20 edges=closed convex=unverified
 PASS 2:l-touch.stl faces=20 edges=closed convex=unverified
 REVIEW 1:l.stl <> 2:l-touch.stl AABB contact or near contact
-RESULT REVIEW checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,pair_1_2_resolution,strength,tool_access,wall_extraction
+RESULT REVIEW checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,pair_1_2_resolution,strength,tool_access,wall_extraction
 exit=2
 CASE l.stl l.stl
 scope=static units=mm geometry-only
 PASS 1:l.stl faces=20 edges=closed convex=unverified
 PASS 2:l.stl faces=20 edges=closed convex=unverified
 FAIL 1:l.stl <> 2:l.stl STL interference, common interior sample
-RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT FAIL checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=1
 CASE base.stl --measure-wall --process FDM --material PLA
 scope=static units=mm FDM PLA
@@ -165,14 +165,14 @@ scope=static units=mm geometry-only
 PASS 1:dense-l.stl faces=5120 edges=closed convex=unverified
 PASS 2:dense-clear.stl faces=1280 edges=closed convex=unverified
 PASS 1:dense-l.stl <> 2:dense-clear.stl STL separated, narrow phase clear
-RESULT PASS checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT PASS checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=0
 CASE dense-l.stl dense-hit.stl
 scope=static units=mm geometry-only
 PASS 1:dense-l.stl faces=5120 edges=closed convex=unverified
 PASS 2:dense-hit.stl faces=1280 edges=closed convex=unverified
 FAIL 1:dense-l.stl <> 2:dense-hit.stl STL interference, transverse triangle crossing
-RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT FAIL checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=1
 CASE l.stl l-clear.stl --process FDM --material PLA
 NOTE FDM overhang uses each STL local min_Z as its own bed plane
@@ -180,7 +180,7 @@ scope=static units=mm FDM PLA
 PASS 1:l.stl faces=20 edges=closed convex=unverified overhang_faces=0
 PASS 2:l-clear.stl faces=20 edges=closed convex=unverified overhang_faces=0
 PASS 1:l.stl <> 2:l-clear.stl STL separated, narrow phase clear
-RESULT PASS checked=geometry_for_1,geometry_for_2,overhang_for_1,overhang_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT PASS checked=assembly_connectivity,geometry_for_1,geometry_for_2,overhang_for_1,overhang_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=0
 CASE base.stl --process CNC --material 6061 --corner 2 2
 scope=static units=mm CNC 6061
@@ -204,7 +204,7 @@ scope=static units=mm geometry-only
 PASS 1:base.stl faces=12 edges=closed convex=yes
 PASS 2:clear.stl faces=12 edges=closed convex=yes
 PASS 1:base.stl <> 2:clear.stl AABB separated gap_lower_bound_mm=2
-RESULT PASS checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT PASS checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=0
 CASE --json base.stl clear.stl
 PASS JSON schema_version=1 status=PASS exit=0
@@ -213,7 +213,7 @@ scope=static units=mm geometry-only
 PASS 1:base.stl faces=12 edges=closed convex=yes
 PASS 2:hit.stl faces=12 edges=closed convex=yes
 FAIL 1:base.stl <> 2:hit.stl STL interference, surface sample inside other solid
-RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT FAIL checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=1
 CASE --json base.stl hit.stl
 PASS JSON schema_version=1 status=FAIL exit=1
@@ -222,7 +222,7 @@ scope=static units=mm geometry-only
 PASS 1:base.stl faces=12 edges=closed convex=yes
 PASS 2:touch.stl faces=12 edges=closed convex=yes
 REVIEW 1:base.stl <> 2:touch.stl AABB contact or near contact
-RESULT REVIEW checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,pair_1_2_resolution,strength,tool_access,wall_extraction
+RESULT REVIEW checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,pair_1_2_resolution,strength,tool_access,wall_extraction
 exit=2
 CASE --json base.stl touch.stl
 PASS JSON schema_version=1 status=REVIEW exit=2
@@ -239,8 +239,12 @@ PASS invalid option combination returned JSON, exit=2
 SKIP 5 STEP cases: build123d unavailable
 CASE render_views.py sloped backing with near and hidden boards
 PASS near board center is visible and hidden board has no visible edges
-CASE harness render --palette semantic --clean with 13 parts
-PASS white four-view canvas, five legend roles, and visible semantic colors
+CASE harness render --palette semantic --clean with 13 parts (stepped industrial palette)
+PASS white four-view canvas, stepped semantic colors, and dual-light shading
+CASE harness render --dual-iso showcase PNG
+PASS
+CASE render_views.py --explode (orthogonal snapping) and --explode-plan (hierarchical + traces + balloons)
+PASS
 CASE check_motion.py --fixed motion-clear.stl --moving motion-arm.stl --joint rotate --axis 0,0,3 --range 0,90
 scope=sampled_motion joint=rotate range=0,90 unit=deg steps=11 allow_contact=false
 NOTE Discrete poses only; collisions between adjacent samples can be missed.
@@ -296,23 +300,56 @@ CASE harness std actuator passes through list, detail and unknown model
 PASS
 CASE harness audit STL static checks, sampled motion and both PNGs
 PASS
+CASE harness audit --json and --obstacle forwarding to check and render
+PASS
+CASE harness audit --palette semantic --clean (default)
+PASS four-view layout and palette, section palette and millimeter axes
+CASE harness audit --palette indexed --no-clean
+PASS four-view layout and palette, section palette and millimeter axes
 CASE harness audit REVIEW/FAIL aggregation and unavailable section
 PASS
-CASE harness audit STEP geometry, motion, and backend degradation
+CASE harness audit STEP geometry, motion, backend degradation and re-exec guard
+PASS
+CASE check.py CNC default 0.8 mm wall floor and --wall override
+CASE thin06.stl --process CNC --material 6061 --measure-wall
+scope=static units=mm CNC 6061
+PASS 1:thin06.stl faces=12 edges=closed convex=yes
+FAIL 1:thin06.stl measured_min_wall_mm=0.6 at_mm=(3.33333, 6.66667, 0) CNC_minimum_mm=0.8
+RESULT FAIL checked=geometry_for_1,wall_extraction unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access
+exit=1
+CASE l.stl --process CNC --material 6061 --measure-wall
+scope=static units=mm CNC 6061
+PASS 1:l.stl faces=20 edges=closed convex=unverified
+PASS 1:l.stl measured_min_wall_mm=1 at_mm=(2.66667, 0, 0.666667) CNC_minimum_mm=0.8
+RESULT PASS checked=geometry_for_1,wall_extraction unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access
+exit=0
+CASE l.stl --process CNC --material POM --measure-wall --wall 1.5
+scope=static units=mm CNC POM
+PASS 1:l.stl faces=20 edges=closed convex=unverified
+FAIL 1:l.stl measured_min_wall_mm=1 at_mm=(2.66667, 0, 0.666667) declared_wall_mm=1.5
+RESULT FAIL checked=declared_wall,geometry_for_1,wall_extraction unchecked=declared_corner,declared_fit,mesh_self_intersection,motion,strength,tool_access
+exit=1
+CASE check.py Top-5 spatially deduplicated thin_regions and --wall-samples
+PASS
+CASE check.py FDM overhang connected-patch filtering (strict AND + raw metrics)
+PASS
+CASE check.py --obstacle multi-shell STL, format guard, and bidirectional connectivity
+PASS
+CASE sw_bridge.py transforms, duplicate stem rejection, and Mock COM lifecycle
 PASS
 CASE render_views.py base.stl clear.stl --out assembly_4view.png
 PASS: wrote assembly_4view.png (2 part(s))
 exit=0
-PNG verified: 1760x1334, 69771 bytes
+PNG verified: 1760x1334, 68049 bytes
 CASE render_views.py base.stl clear.stl --out nested/views/out.png
 PASS: wrote out.png (2 part(s))
 exit=0
-PNG verified: 1760x1334, 69771 bytes
+PNG verified: 1760x1334, 68049 bytes
 CASE render_views.py base.stl clear.stl --out assembly_section_y.png --section y=5
 PASS section vertices satisfy y >= 5
 PASS: wrote assembly_section_y.png (2 part(s))
 exit=0
-PNG verified: 1760x1334, 79589 bytes
+PNG verified: 1760x1334, 78256 bytes
 CASE render_views.py invalid section
 PASS invalid section rejected, exit=2
 CASE part.stl
@@ -358,13 +395,15 @@ CASE detect_env bounded independent Python probes
 PASS
 CASE detect_env parent venv and FreeCAD Python exclusion
 PASS
+CASE detect_env deadline enforcement and interleaved CAD_Tools/cad_env discovery
+PASS
 CASE NX environment probes, normal install layout, and uninstall records
 PASS
 CASE NX registration, cache reuse, evidence-only fallback and legacy cache upgrade
 PASS
 CASE capability matrix and executable workflow with and without a STEP backend
 PASS
-84/84 cases passed, temporary models, PNG and cache removed
+95/95 cases passed, temporary models, PNG and cache removed
 
 $ python examples/pcb-fit/demo.py
 FAIL 1:tight.stl <> 2:board.stl STL interference, transverse triangle crossing
@@ -391,28 +430,28 @@ scope=static units=mm geometry-only
 PASS 1:base.stl faces=12 edges=closed convex=yes
 PASS 2:hit.stl faces=12 edges=closed convex=yes
 FAIL 1:base.stl <> 2:hit.stl convex interference shared_ball_radius_mm=1
-RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT FAIL checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=1
 CASE base.stl clear.stl
 scope=static units=mm geometry-only
 PASS 1:base.stl faces=12 edges=closed convex=yes
 PASS 2:clear.stl faces=12 edges=closed convex=yes
 PASS 1:base.stl <> 2:clear.stl AABB separated gap_lower_bound_mm=2
-RESULT PASS checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT PASS checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=0
 CASE base.stl touch.stl
 scope=static units=mm geometry-only
 PASS 1:base.stl faces=12 edges=closed convex=yes
 PASS 2:touch.stl faces=12 edges=closed convex=yes
 REVIEW 1:base.stl <> 2:touch.stl AABB contact or near contact
-RESULT REVIEW checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,pair_1_2_resolution,strength,tool_access,wall_extraction
+RESULT REVIEW checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,pair_1_2_resolution,strength,tool_access,wall_extraction
 exit=2
 CASE tetra.stl opposite.stl
 scope=static units=mm geometry-only
 PASS 1:tetra.stl faces=4 edges=closed convex=yes
 PASS 2:opposite.stl faces=4 edges=closed convex=yes
 PASS 1:tetra.stl <> 2:opposite.stl convex separated despite AABB overlap
-RESULT PASS checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT PASS checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=0
 CASE open.stl
 scope=static units=mm geometry-only
@@ -464,35 +503,35 @@ scope=static units=mm geometry-only
 PASS 1:l.stl faces=20 edges=closed convex=unverified
 PASS 2:l-hit.stl faces=20 edges=closed convex=unverified
 FAIL 1:l.stl <> 2:l-hit.stl STL interference, transverse triangle crossing
-RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT FAIL checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=1
 CASE l.stl l-clear.stl
 scope=static units=mm geometry-only
 PASS 1:l.stl faces=20 edges=closed convex=unverified
 PASS 2:l-clear.stl faces=20 edges=closed convex=unverified
 PASS 1:l.stl <> 2:l-clear.stl STL separated, narrow phase clear
-RESULT PASS checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT PASS checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=0
 CASE l.stl l-inside.stl
 scope=static units=mm geometry-only
 PASS 1:l.stl faces=20 edges=closed convex=unverified
 PASS 2:l-inside.stl faces=20 edges=closed convex=unverified
 FAIL 1:l.stl <> 2:l-inside.stl STL interference, surface sample inside other solid
-RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT FAIL checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=1
 CASE l.stl l-touch.stl
 scope=static units=mm geometry-only
 PASS 1:l.stl faces=20 edges=closed convex=unverified
 PASS 2:l-touch.stl faces=20 edges=closed convex=unverified
 REVIEW 1:l.stl <> 2:l-touch.stl AABB contact or near contact
-RESULT REVIEW checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,pair_1_2_resolution,strength,tool_access,wall_extraction
+RESULT REVIEW checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,pair_1_2_resolution,strength,tool_access,wall_extraction
 exit=2
 CASE l.stl l.stl
 scope=static units=mm geometry-only
 PASS 1:l.stl faces=20 edges=closed convex=unverified
 PASS 2:l.stl faces=20 edges=closed convex=unverified
 FAIL 1:l.stl <> 2:l.stl STL interference, common interior sample
-RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT FAIL checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=1
 CASE base.stl --measure-wall --process FDM --material PLA
 scope=static units=mm FDM PLA
@@ -536,14 +575,14 @@ scope=static units=mm geometry-only
 PASS 1:dense-l.stl faces=5120 edges=closed convex=unverified
 PASS 2:dense-clear.stl faces=1280 edges=closed convex=unverified
 PASS 1:dense-l.stl <> 2:dense-clear.stl STL separated, narrow phase clear
-RESULT PASS checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT PASS checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=0
 CASE dense-l.stl dense-hit.stl
 scope=static units=mm geometry-only
 PASS 1:dense-l.stl faces=5120 edges=closed convex=unverified
 PASS 2:dense-hit.stl faces=1280 edges=closed convex=unverified
 FAIL 1:dense-l.stl <> 2:dense-hit.stl STL interference, transverse triangle crossing
-RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT FAIL checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=1
 CASE l.stl l-clear.stl --process FDM --material PLA
 NOTE FDM overhang uses each STL local min_Z as its own bed plane
@@ -551,7 +590,7 @@ scope=static units=mm FDM PLA
 PASS 1:l.stl faces=20 edges=closed convex=unverified overhang_faces=0
 PASS 2:l-clear.stl faces=20 edges=closed convex=unverified overhang_faces=0
 PASS 1:l.stl <> 2:l-clear.stl STL separated, narrow phase clear
-RESULT PASS checked=geometry_for_1,geometry_for_2,overhang_for_1,overhang_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT PASS checked=assembly_connectivity,geometry_for_1,geometry_for_2,overhang_for_1,overhang_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=0
 CASE base.stl --process CNC --material 6061 --corner 2 2
 scope=static units=mm CNC 6061
@@ -575,7 +614,7 @@ scope=static units=mm geometry-only
 PASS 1:base.stl faces=12 edges=closed convex=yes
 PASS 2:clear.stl faces=12 edges=closed convex=yes
 PASS 1:base.stl <> 2:clear.stl AABB separated gap_lower_bound_mm=2
-RESULT PASS checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT PASS checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=0
 CASE --json base.stl clear.stl
 PASS JSON schema_version=1 status=PASS exit=0
@@ -584,7 +623,7 @@ scope=static units=mm geometry-only
 PASS 1:base.stl faces=12 edges=closed convex=yes
 PASS 2:hit.stl faces=12 edges=closed convex=yes
 FAIL 1:base.stl <> 2:hit.stl convex interference shared_ball_radius_mm=1
-RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT FAIL checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=1
 CASE --json base.stl hit.stl
 PASS JSON schema_version=1 status=FAIL exit=1
@@ -593,7 +632,7 @@ scope=static units=mm geometry-only
 PASS 1:base.stl faces=12 edges=closed convex=yes
 PASS 2:touch.stl faces=12 edges=closed convex=yes
 REVIEW 1:base.stl <> 2:touch.stl AABB contact or near contact
-RESULT REVIEW checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,pair_1_2_resolution,strength,tool_access,wall_extraction
+RESULT REVIEW checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,pair_1_2_resolution,strength,tool_access,wall_extraction
 exit=2
 CASE --json base.stl touch.stl
 PASS JSON schema_version=1 status=REVIEW exit=2
@@ -612,21 +651,21 @@ scope=static units=mm geometry-only
 PASS 1:step-base.step STEP valid
 PASS 2:step-hit.step STEP valid
 FAIL 1:step-base.step <> 2:step-hit.step STEP interference volume_mm3=0.5
-RESULT FAIL checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT FAIL checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=1
 CASE step-base.step step-clear.step
 scope=static units=mm geometry-only
 PASS 1:step-base.step STEP valid
 PASS 2:step-clear.step STEP valid
 PASS 1:step-base.step <> 2:step-clear.step STEP separated minimum_distance_mm=0.25
-RESULT PASS checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
+RESULT PASS checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access,wall_extraction
 exit=0
 CASE step-base.step step-touch.step
 scope=static units=mm geometry-only
 PASS 1:step-base.step STEP valid
 PASS 2:step-touch.step STEP valid
 REVIEW 1:step-base.step <> 2:step-touch.step STEP contact or near contact minimum_distance_mm=0
-RESULT REVIEW checked=geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,pair_1_2_resolution,strength,tool_access,wall_extraction
+RESULT REVIEW checked=assembly_connectivity,geometry_for_1,geometry_for_2,pair_1_2 unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,pair_1_2_resolution,strength,tool_access,wall_extraction
 exit=2
 CASE step-base.step --measure-wall
 scope=static units=mm geometry-only
@@ -638,8 +677,12 @@ CASE --json malformed STEP keeps stdout parseable
 PASS malformed STEP returned a JSON geometry diagnostic, exit=1
 CASE render_views.py sloped backing with near and hidden boards
 PASS near board center is visible and hidden board has no visible edges
-CASE harness render --palette semantic --clean with 13 parts
-PASS white four-view canvas, five legend roles, and visible semantic colors
+CASE harness render --palette semantic --clean with 13 parts (stepped industrial palette)
+PASS white four-view canvas, stepped semantic colors, and dual-light shading
+CASE harness render --dual-iso showcase PNG
+PASS
+CASE render_views.py --explode (orthogonal snapping) and --explode-plan (hierarchical + traces + balloons)
+PASS
 CASE check_motion.py --fixed motion-clear.stl --moving motion-arm.stl --joint rotate --axis 0,0,3 --range 0,90
 scope=sampled_motion joint=rotate range=0,90 unit=deg steps=11 allow_contact=false
 NOTE Discrete poses only; collisions between adjacent samples can be missed.
@@ -697,23 +740,58 @@ CASE harness std actuator passes through list, detail and unknown model
 PASS
 CASE harness audit STL static checks, sampled motion and both PNGs
 PASS
+CASE harness audit --json and --obstacle forwarding to check and render
+PASS
+CASE harness audit --palette semantic --clean (default)
+PASS four-view layout and palette, section palette and millimeter axes
+CASE harness audit --palette indexed --no-clean
+PASS four-view layout and palette, section palette and millimeter axes
 CASE harness audit REVIEW/FAIL aggregation and unavailable section
 PASS
-CASE harness audit STEP geometry, motion, and backend degradation
+CASE harness audit STEP geometry, motion, backend degradation and re-exec guard
+PASS
+CASE check.py CNC default 0.8 mm wall floor and --wall override
+CASE thin06.stl --process CNC --material 6061 --measure-wall
+scope=static units=mm CNC 6061
+PASS 1:thin06.stl faces=12 edges=closed convex=yes
+FAIL 1:thin06.stl measured_min_wall_mm=0.6 at_mm=(3.33333, 6.66667, 0) CNC_minimum_mm=0.8
+RESULT FAIL checked=geometry_for_1,wall_extraction unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access
+exit=1
+CASE l.stl --process CNC --material 6061 --measure-wall
+scope=static units=mm CNC 6061
+PASS 1:l.stl faces=20 edges=closed convex=unverified
+PASS 1:l.stl measured_min_wall_mm=1 at_mm=(2.66667, 0, 0.666667) CNC_minimum_mm=0.8
+RESULT PASS checked=geometry_for_1,wall_extraction unchecked=declared_corner,declared_fit,declared_wall,mesh_self_intersection,motion,strength,tool_access
+exit=0
+CASE l.stl --process CNC --material POM --measure-wall --wall 1.5
+scope=static units=mm CNC POM
+PASS 1:l.stl faces=20 edges=closed convex=unverified
+FAIL 1:l.stl measured_min_wall_mm=1 at_mm=(2.66667, 0, 0.666667) declared_wall_mm=1.5
+RESULT FAIL checked=declared_wall,geometry_for_1,wall_extraction unchecked=declared_corner,declared_fit,mesh_self_intersection,motion,strength,tool_access
+exit=1
+CASE check.py Top-5 spatially deduplicated thin_regions and --wall-samples
+PASS
+CASE check.py FDM overhang connected-patch filtering (strict AND + raw metrics)
+PASS
+CASE check.py --obstacle multi-shell STL, format guard, and bidirectional connectivity
+PASS
+CASE check.py & check_motion.py multi-solid STEP --obstacle
+PASS
+CASE sw_bridge.py transforms, duplicate stem rejection, and Mock COM lifecycle
 PASS
 CASE render_views.py base.stl clear.stl --out assembly_4view.png
 PASS: wrote assembly_4view.png (2 part(s))
 exit=0
-PNG verified: 1760x1334, 69771 bytes
+PNG verified: 1760x1334, 68049 bytes
 CASE render_views.py base.stl clear.stl --out nested/views/out.png
 PASS: wrote out.png (2 part(s))
 exit=0
-PNG verified: 1760x1334, 69771 bytes
+PNG verified: 1760x1334, 68049 bytes
 CASE render_views.py base.stl clear.stl --out assembly_section_y.png --section y=5
 PASS section vertices satisfy y >= 5
 PASS: wrote assembly_section_y.png (2 part(s))
 exit=0
-PNG verified: 1760x1334, 79589 bytes
+PNG verified: 1760x1334, 78256 bytes
 CASE render_views.py invalid section
 PASS invalid section rejected, exit=2
 CASE part.stl
@@ -759,13 +837,15 @@ CASE detect_env bounded independent Python probes
 PASS
 CASE detect_env parent venv and FreeCAD Python exclusion
 PASS
+CASE detect_env deadline enforcement and interleaved CAD_Tools/cad_env discovery
+PASS
 CASE NX environment probes, normal install layout, and uninstall records
 PASS
 CASE NX registration, cache reuse, evidence-only fallback and legacy cache upgrade
 PASS
 CASE capability matrix and executable workflow with and without a STEP backend
 PASS
-90/90 cases passed, temporary models, PNG and cache removed
+102/102 cases passed, temporary models, PNG and cache removed
 
 $ python examples/pcb-fit/demo.py --step
 FAIL 1:tight.stl <> 2:board.stl STL interference, transverse triangle crossing

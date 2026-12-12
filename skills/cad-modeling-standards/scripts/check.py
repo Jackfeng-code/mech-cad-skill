@@ -19,13 +19,20 @@ EPS = 1e-6  # Numerical guard in mm, never a clearance allowance.
 STL_WELD_MM = 1e-5  # Edge topology only.
 MAX_TRIANGLE_PAIRS = 2_000_000
 MAX_WALL_FACES = 50_000
-MAX_WALL_SAMPLES = 600
+MAX_WALL_SAMPLES = 1000
+WALL_CLUSTER_RADIUS_MM = 5.0
+WALL_TOP_K = 5
 WALL_RAY_OFFSET = 1e-4  # mm, added back to each measured ray distance
+CNC_DEFAULT_WALL_MM = 0.8
+CONNECTIVITY_GAP_MM = 2.0
+OVERHANG_MIN_AREA_MM2 = 4.0
+OVERHANG_MIN_SPAN_MM = 4.0
+STEP_BACKEND_HINT = "STEP needs optional build123d or cadquery"
 PASS, FAIL, REVIEW = "PASS", "FAIL", "REVIEW"
 EXIT_CODES = {PASS: 0, FAIL: 1, REVIEW: 2}
 
 
-def read_stl(path):
+def read_stl(path, *, allow_multi_solid=False):
     data = path.read_bytes()
     if len(data) >= 84:
         count = struct.unpack_from("<I", data, 80)[0]
@@ -39,9 +46,12 @@ def read_stl(path):
         raise ValueError("bad STL header")
     for line in lines:
         if line[0] == "endsolid":
-            if next(lines, None) is not None:
-                raise ValueError("export one solid per STL")
-            return np.asarray(faces, dtype=float)
+            nxt = next(lines, None)
+            if nxt is None:
+                return np.asarray(faces, dtype=float)
+            if allow_multi_solid and nxt[0] == "solid":
+                continue
+            raise ValueError("export one solid per STL")
         if line[:2] != ["facet", "normal"] or next(lines, []) != ["outer", "loop"]:
             raise ValueError("bad STL facet")
         face = []
@@ -56,13 +66,18 @@ def read_stl(path):
     raise ValueError("missing endsolid")
 
 
-def shell_count(edges, face_count):
+def face_neighbors(edges, face_count):
     # Closed, paired edges give the dual graph of the surface triangles.
     order = np.lexsort(edges.T[::-1]).reshape(-1, 2)
     neighbors = np.empty(len(edges), dtype=np.intp)
     neighbors[order[:, 0]] = order[:, 1] % face_count
     neighbors[order[:, 1]] = order[:, 0] % face_count
-    neighbors = neighbors.reshape(3, face_count).T
+    return neighbors.reshape(3, face_count).T
+
+
+def shell_count(edges, face_count, neighbors=None):
+    if neighbors is None:
+        neighbors = face_neighbors(edges, face_count)
     seen = np.zeros(face_count, dtype=bool)
     count = 0
     for first in range(face_count):
@@ -77,6 +92,62 @@ def shell_count(edges, face_count):
                     seen[other] = True
                     stack.append(other)
     return count
+
+
+def analyze_overhangs(tri, normals, areas, lo, neighbors):
+    """Group steep downward faces into connected patches and filter tiny hole-top noise using strict AND."""
+    off_bed = tri[:, :, 2].max(1) > lo[2] + EPS
+    steep_mask = off_bed & (normals[:, 2] < -np.sqrt(0.5) - 1e-9)
+    raw_faces = int(np.sum(steep_mask))
+    if raw_faces == 0:
+        return {
+            "overhang_faces": 0,
+            "raw_overhang_faces": 0,
+            "significant_overhang_faces": 0,
+            "overhang_patches": 0,
+            "max_overhang_area_mm2": 0.0,
+            "max_overhang_span_mm": 0.0,
+        }, False
+
+    seen = np.zeros(len(tri), dtype=bool)
+    significant_faces = 0
+    total_patches = 0
+    max_area = 0.0
+    max_span = 0.0
+    for first in np.flatnonzero(steep_mask):
+        if seen[first]:
+            continue
+        total_patches += 1
+        seen[first] = True
+        stack = [int(first)]
+        patch = [int(first)]
+        while stack:
+            for other in neighbors[stack.pop()]:
+                if steep_mask[other] and not seen[other]:
+                    seen[other] = True
+                    stack.append(int(other))
+                    patch.append(int(other))
+        patch_idx = np.asarray(patch, dtype=np.intp)
+        patch_area = float(areas[patch_idx].sum())
+        patch_verts = tri[patch_idx].reshape(-1, 3)
+        patch_span = float(np.linalg.norm(patch_verts.max(0) - patch_verts.min(0)))
+        if patch_area > max_area:
+            max_area = patch_area
+        if patch_span > max_span:
+            max_span = patch_span
+        # Strict AND: only downgrade when BOTH area and span are below thresholds.
+        if not (patch_area < OVERHANG_MIN_AREA_MM2 and patch_span < OVERHANG_MIN_SPAN_MM):
+            significant_faces += len(patch)
+
+    metrics = {
+        "overhang_faces": significant_faces,
+        "raw_overhang_faces": raw_faces,
+        "significant_overhang_faces": significant_faces,
+        "overhang_patches": total_patches,
+        "max_overhang_area_mm2": max_area,
+        "max_overhang_span_mm": max_span,
+    }
+    return metrics, significant_faces > 0
 
 
 def resolve_input(path):
@@ -132,12 +203,14 @@ def mesh_info(tri, fdm):
         edges = paired_edges(weld_vertex_ids(vertices)[ids])
     if edges is None:
         raise ValueError("open, nonmanifold or inconsistently oriented edges")
-    shells = shell_count(edges, len(tri))
+    neighbors = face_neighbors(edges, len(tri))
+    shells = shell_count(edges, len(tri), neighbors=neighbors)
     if shells != 1:
         raise ValueError(f"multiple disconnected shells={shells}")
     volume = np.einsum("ij,ij->", tri[:, 0] - lo, normals) / 6
     if volume <= 0:
         raise ValueError("nonpositive signed volume, check winding")
+    areas = 0.5 * lengths
     normals /= lengths[:, None]
     # Each outward triangle plane must support the entire part. Limit quadratic work.
     offsets = np.einsum("ij,ij->i", normals, tri[:, 0] - lo)
@@ -152,12 +225,36 @@ def mesh_info(tri, fdm):
         metrics["topology_weld_mm"] = STL_WELD_MM
     alert = False
     if fdm:
-        off_bed = tri[:, :, 2].max(1) > lo[2] + EPS
-        steep = int(np.sum(off_bed & (normals[:, 2] < -np.sqrt(0.5) - 1e-9)))
-        summary += f" overhang_faces={steep}"
-        alert |= steep > 0
-        metrics["overhang_faces"] = steep
+        ov_metrics, ov_alert = analyze_overhangs(tri, normals, areas, lo, neighbors)
+        summary += f" overhang_faces={ov_metrics['overhang_faces']}"
+        if ov_metrics["raw_overhang_faces"] != ov_metrics["overhang_faces"]:
+            summary += f" raw_overhang_faces={ov_metrics['raw_overhang_faces']}"
+        alert |= ov_alert
+        metrics.update(ov_metrics)
     return lo, hi, planes, summary, alert, (tri, vertices, normals), metrics
+
+
+def obstacle_mesh_info(tri):
+    if not tri.size or not np.isfinite(tri).all():
+        raise ValueError("empty or nonfinite obstacle mesh")
+    normals = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    lengths = np.linalg.norm(normals, axis=1)
+    valid = lengths > 1e-12
+    if not np.any(valid):
+        raise ValueError("obstacle mesh has only degenerate faces")
+    tri = tri[valid]
+    normals = normals[valid] / lengths[valid, None]
+    vertices, ids = np.unique(tri.reshape(-1, 3), axis=0, return_inverse=True)
+    ids = ids.reshape(-1, 3)
+    edges = paired_edges(ids)
+    if edges is None:
+        edges = paired_edges(weld_vertex_ids(vertices)[ids])
+    closed = edges is not None
+    lo, hi = vertices.min(0), vertices.max(0)
+    summary = (f"obstacle STL faces={len(tri)} closed=yes" if closed
+               else f"obstacle STL faces={len(tri)} closed=no (non-closed mesh; interior containment unchecked)")
+    metrics = {"faces": len(tri), "obstacle": True, "closed": closed}
+    return lo, hi, None, summary, not closed, (tri, vertices, normals), metrics
 
 
 def load_step(path, fdm):
@@ -183,6 +280,39 @@ def load_step(path, fdm):
             "STEP valid" + (" overhang_unchecked" if fdm else ""), fdm, None, {"valid": True})
 
 
+def load_step_obstacle(path):
+    try:
+        import build123d as bd
+    except ImportError:
+        try:
+            import cadquery as cq
+        except ImportError:
+            raise RuntimeError("STEP needs optional build123d or cadquery, export STL in mm") from None
+        raw_solids = cq.importers.importStep(str(path)).solids().vals()
+        entries = []
+        for solid in raw_solids:
+            if solid.isValid() and solid.Volume() > 0:
+                box = solid.BoundingBox()
+                entries.append((np.array((box.xmin, box.ymin, box.zmin)),
+                                np.array((box.xmax, box.ymax, box.zmax)),
+                                solid.wrapped))
+    else:
+        raw_solids = bd.import_step(str(path)).solids()
+        entries = []
+        for solid in raw_solids:
+            if solid.is_valid and solid.volume > 0:
+                box = solid.bounding_box()
+                entries.append((np.array(tuple(box.min)),
+                                np.array(tuple(box.max)),
+                                solid.wrapped))
+    if not entries:
+        raise ValueError("obstacle STEP contains no valid positive-volume solids")
+    low = np.min([item[0] for item in entries], axis=0)
+    high = np.max([item[1] for item in entries], axis=0)
+    summary = f"obstacle STEP solids={len(entries)}"
+    return (low, high, entries, summary, False, None, {"valid": True, "solids": len(entries), "obstacle": True})
+
+
 def load(path, fdm):
     if not path.is_file():
         raise ValueError("file missing")
@@ -191,6 +321,16 @@ def load(path, fdm):
     if path.suffix.lower() not in (".step", ".stp"):
         raise ValueError("expected STL or STEP")
     return load_step(path, fdm)
+
+
+def load_obstacle(path):
+    if not path.is_file():
+        raise ValueError("file missing")
+    if path.suffix.lower() == ".stl":
+        return obstacle_mesh_info(read_stl(path, allow_multi_solid=True))
+    if path.suffix.lower() not in (".step", ".stp"):
+        raise ValueError("expected STL or STEP")
+    return load_step_obstacle(path)
 
 
 def triangles_touch(a, b, normal_a, normal_b):
@@ -261,27 +401,35 @@ def mesh_pair(a, b):
             if crossing:
                 return FAIL, "STL interference, transverse triangle crossing"
             contact |= touching
-    # Point containment uses solid angles and requires the full closed meshes.
-    for points, target, normals, low, high in (
-        (np.vstack((va, ta.mean(1))), tb, nb, lob, hib),
-        (np.vstack((vb, tb.mean(1))), ta, na, loa, hia),
+    # Point containment uses solid angles and requires the target mesh to be closed.
+    closed_a = a[6].get("closed", True)
+    closed_b = b[6].get("closed", True)
+    for points, target, normals, low, high, target_closed in (
+        (np.vstack((va, ta.mean(1))), tb, nb, lob, hib, closed_b),
+        (np.vstack((vb, tb.mean(1))), ta, na, loa, hia, closed_a),
     ):
+        if not target_closed:
+            continue
         lo, hi = low.min(0), high.max(0)
         for point in points[np.all((points > lo + EPS) & (points < hi - EPS), axis=1)]:
             if inside_mesh(point, target, normals, low, high):
                 return FAIL, "STL interference, surface sample inside other solid"
     if contact:
-        # Coincident outward facets facing the same way bound a shared interior.
-        # A witness must be strictly inside both solids, including its source.
-        for faces, face_normals, source, normals, low, high, target, other, other_low, other_high in (
-            (sub_ta, sub_na, ta, na, loa, hia, tb, nb, lob, hib),
-            (sub_tb, sub_nb, tb, nb, lob, hib, ta, na, loa, hia),
-        ):
-            for point in faces.mean(1) - 8 * EPS * face_normals:
-                if (inside_mesh(point, target, other, other_low, other_high)
-                        and inside_mesh(point, source, normals, low, high)):
-                    return FAIL, "STL interference, common interior sample"
-        return REVIEW, "STL contact or ambiguous boundary intersection"
+        if closed_a and closed_b:
+            # Coincident outward facets facing the same way bound a shared interior.
+            # A witness must be strictly inside both solids, including its source.
+            for faces, face_normals, source, normals, low, high, target, other, other_low, other_high in (
+                (sub_ta, sub_na, ta, na, loa, hia, tb, nb, lob, hib),
+                (sub_tb, sub_nb, tb, nb, lob, hib, ta, na, loa, hia),
+            ):
+                for point in faces.mean(1) - 8 * EPS * face_normals:
+                    if (inside_mesh(point, target, other, other_low, other_high)
+                            and inside_mesh(point, source, normals, low, high)):
+                        return FAIL, "STL interference, common interior sample"
+            return REVIEW, "STL contact or ambiguous boundary intersection"
+        return REVIEW, "STL contact with non-closed obstacle; interior containment unchecked"
+    if not (closed_a and closed_b):
+        return REVIEW, "STL non-closed obstacle; triangle crossing clear, interior containment unchecked"
     return PASS, "STL separated, narrow phase clear"
 
 
@@ -317,12 +465,56 @@ def step_pair(a, b):
     return REVIEW, f"STEP contact or near contact minimum_distance_mm={gap:.6g}", metrics
 
 
+def step_multi_pair(part_a, part_b):
+    """Check single- or multi-solid STEP parts using per-solid AABB pre-filtering."""
+    solids_a = part_a[2] if isinstance(part_a[2], list) else [(part_a[0], part_a[1], part_a[2])]
+    solids_b = part_b[2] if isinstance(part_b[2], list) else [(part_b[0], part_b[1], part_b[2])]
+    total_volume = 0.0
+    hit_solids = 0
+    review_reason = None
+    min_gap = np.inf
+    exact_gap = False
+    for a_lo, a_hi, a_solid in solids_a:
+        for b_lo, b_hi, b_solid in solids_b:
+            span = np.minimum(a_hi, b_hi) - np.maximum(a_lo, b_lo)
+            if span.min() < -EPS:
+                gap = float(np.linalg.norm(span.clip(max=0)))
+                if gap < min_gap:
+                    min_gap = gap
+                continue
+            state, reason, metrics = step_pair(a_solid, b_solid)
+            if state == FAIL:
+                hit_solids += 1
+                total_volume += float(metrics.get("volume_mm3", 0.0))
+            elif state == REVIEW:
+                if review_reason is None:
+                    review_reason = reason
+                if "minimum_distance_mm" in metrics and metrics["minimum_distance_mm"] < min_gap:
+                    min_gap = float(metrics["minimum_distance_mm"])
+                    exact_gap = True
+            elif "minimum_distance_mm" in metrics and metrics["minimum_distance_mm"] < min_gap:
+                min_gap = float(metrics["minimum_distance_mm"])
+                exact_gap = True
+    if hit_solids > 0:
+        return (FAIL, f"STEP interference volume_mm3={total_volume:.6g} obstacle_solids_hit={hit_solids}",
+                {"volume_mm3": total_volume, "obstacle_solids_hit": hit_solids})
+    if review_reason is not None:
+        metrics = {"minimum_distance_mm": min_gap} if isfinite(min_gap) and exact_gap else {}
+        return REVIEW, review_reason, metrics
+    if isfinite(min_gap):
+        key = "minimum_distance_mm" if exact_gap else "gap_lower_bound_mm"
+        return PASS, f"STEP separated {key}={min_gap:.6g}", {key: min_gap}
+    return PASS, "STEP separated", {}
+
+
 def pair(a, b):
     span = np.minimum(a[1], b[1]) - np.maximum(a[0], b[0])
     if span.min() < -EPS:
         gap = np.linalg.norm(span.clip(max=0))
         return PASS, f"AABB separated gap_lower_bound_mm={gap:.6g}", {"gap_lower_bound_mm": gap}
     if a[5] is None and b[5] is None:
+        if isinstance(a[2], list) or isinstance(b[2], list):
+            return step_multi_pair(a, b)
         return step_pair(a[2], b[2])
     if span.min() <= EPS:
         return REVIEW, "AABB contact or near contact", {}
@@ -350,14 +542,15 @@ def pair(a, b):
     return REVIEW, "convex contact or near contact", {}
 
 
-def measure_wall(faces, normals):
-    """Sample inward rays on a closed mesh and report the thinnest accepted span."""
+def measure_wall(faces, normals, *, max_samples=MAX_WALL_SAMPLES, top_k=WALL_TOP_K,
+                 cluster_radius=WALL_CLUSTER_RADIUS_MM):
+    """Sample inward rays on a closed mesh and report global minimum plus spatially deduplicated thin regions."""
     count = len(faces)
-    samples = np.linspace(0, count - 1, min(count, MAX_WALL_SAMPLES), dtype=int)
+    samples = np.linspace(0, count - 1, min(count, max_samples), dtype=int)
     points = faces[samples].mean(axis=1)
     edge1 = faces[:, 1] - faces[:, 0]
     edge2 = faces[:, 2] - faces[:, 0]
-    best, location = np.inf, None
+    hits_list = []
     for batch in range(0, len(samples), 8):
         indices = samples[batch:batch + 8]
         centroids = points[batch:batch + 8]
@@ -383,10 +576,30 @@ def measure_wall(faces, normals):
         opposing = np.einsum("bj,fj->bf", normals[indices], normals) < -0.7
         first = hits & (distance <= nearest[:, None] + EPS) & opposing
         distances = np.min(distance, axis=1, where=first, initial=np.inf) + WALL_RAY_OFFSET
-        candidate = distances.argmin()
-        if distances[candidate] < best:
-            best, location = distances[candidate], centroids[candidate]
-    return (best, location) if location is not None else None
+        for d, pt in zip(distances, centroids):
+            if isfinite(d):
+                hits_list.append((float(d), pt))
+    if not hits_list:
+        return None
+    hits_list.sort(key=lambda item: item[0])
+    radius_sq = cluster_radius ** 2
+    regions = []
+    chosen_pts = []
+    for d, pt in hits_list:
+        if all(float(np.dot(pt - prev, pt - prev)) >= radius_sq for prev in chosen_pts):
+            chosen_pts.append(pt)
+            regions.append({"wall_mm": d, "at_mm": pt.tolist()})
+            if len(regions) >= top_k:
+                break
+    best, location = hits_list[0]
+    return best, location, regions, len(samples)
+
+
+def positive_int(value):
+    number = int(value)
+    if number <= 0:
+        raise argparse.ArgumentTypeError("expected a positive integer")
+    return number
 
 
 def positive(value):
@@ -399,17 +612,29 @@ def positive(value):
 def json_metric(value):
     if isinstance(value, (str, int, bool)) or value is None:
         return value
+    if isinstance(value, dict):
+        return {k: json_metric(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [json_metric(item) for item in value]
     value = float(value)
     return value if isfinite(value) else None
 
 
-def write_json_report(args, status, checks, checked=(), unchecked=()):
+def file_format_group(path):
+    suffix = path.suffix.lower()
+    if suffix == ".stl":
+        return "stl"
+    if suffix in (".step", ".stp"):
+        return "step"
+    return suffix
+
+
+def write_json_report(args, status, checks, checked=(), unchecked=(), *, backend_skipped=False):
     print(json.dumps({
         "schema_version": 1,
         "status": status,
         "exit_code": EXIT_CODES[status],
+        "backend_skipped": bool(backend_skipped),
         "inputs": [str(path) for path in args.files] if args else [],
         "process": args.process if args else None,
         "material": args.material if args else None,
@@ -460,11 +685,15 @@ def main():
     parser.add_argument("--material")
     parser.add_argument("--wall", type=positive, help="declared minimum wall in mm")
     parser.add_argument("--measure-wall", action="store_true", help="sample STL wall thickness")
+    parser.add_argument("--wall-samples", type=positive_int, default=MAX_WALL_SAMPLES,
+                        help=f"maximum faces sampled per STL for wall thickness (default: {MAX_WALL_SAMPLES})")
     parser.add_argument("--width", type=positive, help="extrusion line width in mm")
     parser.add_argument("--loaded", action="store_true")
     parser.add_argument("--z-tension", action="store_true")
     parser.add_argument("--corner", type=float, nargs=2, metavar=("INNER_R", "TOOL_R"))
     parser.add_argument("--fit", type=positive, nargs=3, metavar=("HOLE_MIN", "SHAFT_MAX", "C_REQUIRED"))
+    parser.add_argument("--obstacle", nargs="+", action="extend", default=[], type=Path, metavar="FILE",
+                        help="read-only reference parts (may be multi-solid/multi-shell) for interference only")
     parser.add_argument("--json", action="store_true", help="write one JSON report to stdout")
     args = parser.parse_args()
     parser.parsed = args
@@ -476,6 +705,12 @@ def main():
         return EXIT_CODES[REVIEW]
     if bool(args.process) != bool(args.material and args.material.strip()):
         parser.error("specify process and material together")
+    if args.obstacle:
+        design_formats = {file_format_group(path) for path in args.files}
+        obstacle_formats = {file_format_group(path) for path in args.obstacle}
+        if not (design_formats <= {"stl", "step"} and obstacle_formats <= {"stl", "step"}
+                and len(design_formats | obstacle_formats) == 1):
+            parser.error("design files and --obstacle files must use the same geometry format (STL with STL, or STEP with STEP)")
     fdm = args.process == "FDM"
     if not fdm and (args.width or args.loaded or args.z_tension or (args.wall and not args.measure_wall)):
         parser.error("wall and layer options require FDM")
@@ -486,10 +721,13 @@ def main():
         parser.error("use CNC with nonnegative inner R and positive tool R")
     if args.json:
         with backend_diagnostics():
-            status, records, checked, unchecked = run_checks(args)
-        write_json_report(args, status, records, checked, unchecked)
+            status, records, checked, unchecked, backend_skipped = run_checks(args)
+        write_json_report(args, status, records, checked, unchecked, backend_skipped=backend_skipped)
     else:
-        status, _, checked, unchecked = run_checks(args)
+        status, _, checked, unchecked, backend_skipped = run_checks(args)
+        if backend_skipped:
+            print("WARNING BACKEND_SKIPPED: STEP inputs were not checked because build123d/cadquery is unavailable.",
+                  file=sys.stderr)
         print("RESULT", status, "checked=" + ",".join(sorted(checked or {"none"})),
               "unchecked=" + ",".join(sorted(unchecked)))
     return EXIT_CODES[status]
@@ -520,6 +758,7 @@ def run_checks(args):
     if not args.json:
         print("scope=static units=mm", args.process or "geometry-only", *([args.material] if args.material else []))
     fdm_wall_limit = (4 if args.loaded else 3) * (args.width or 0.4) if fdm else None
+    cnc_wall_limit = CNC_DEFAULT_WALL_MM if (args.process == "CNC" and args.wall is None) else None
     if args.wall and fdm:
         report(FAIL if args.wall + 1e-10 < fdm_wall_limit else PASS, "declared_wall",
                f"declared wall={args.wall:g} minimum={fdm_wall_limit:g}",
@@ -537,7 +776,9 @@ def run_checks(args):
                f"declared diametral_Cmin={hole-shaft:.6g} required={required:g}",
                diametral_cmin_mm=hole-shaft, required_mm=required)
     parts = []
+    obstacles = []
     walls_measured = 0
+    backend_skipped = False
     for i, path in enumerate(args.files, 1):
         label = f"{i}:{path.name}"
         target = (label,)
@@ -547,14 +788,17 @@ def run_checks(args):
             part = load(resolve_input(path), fdm)
         except (ValueError, OSError) as exc:
             checked.add(f"geometry_for_{i}")
-            if len(args.files) > 1:
+            if len(args.files) + len(args.obstacle) > 1:
                 unchecked.add(f"pairing_for_{i}")
             report(FAIL, "geometry", f"{label} {exc}", target)
         except Exception as exc:  # Optional CAD kernel or unavailable backend.
             unchecked.add(f"geometry_for_{i}")
-            if len(args.files) > 1:
+            if len(args.files) + len(args.obstacle) > 1:
                 unchecked.add(f"pairing_for_{i}")
-            report(REVIEW, "geometry", f"{label} {exc}", target)
+            is_skipped = STEP_BACKEND_HINT in str(exc)
+            backend_skipped |= is_skipped
+            prefix = "BACKEND_SKIPPED: " if is_skipped else ""
+            report(REVIEW, "geometry", f"{label} {prefix}{exc}", target)
         else:
             report(REVIEW if part[4] else PASS, "geometry", f"{label} {part[3]}", target, **part[6])
             checked.add(f"geometry_for_{i}")
@@ -567,17 +811,21 @@ def run_checks(args):
                     report(REVIEW, "wall_measurement", f"{label} wall measurement skipped: face budget {MAX_WALL_FACES} exceeded",
                            target, faces=len(faces), max_faces=MAX_WALL_FACES)
                     continue
-                measurement = measure_wall(faces, normals)
+                measurement = measure_wall(faces, normals, max_samples=args.wall_samples)
                 if measurement is None:
                     report(REVIEW, "wall_measurement", f"{label} wall measurement found no opposing parallel wall", target)
                     continue
                 walls_measured += 1
-                thickness, point = measurement
+                thickness, point, thin_regions, sample_count = measurement
                 xyz = ", ".join(f"{coordinate:.6g}" for coordinate in point)
                 detail = f"{label} measured_min_wall_mm={thickness:.6g} at_mm=({xyz})"
                 thresholds = [(name, limit) for name, limit in (
-                    ("FDM_minimum_mm", fdm_wall_limit), ("declared_wall_mm", args.wall)) if limit is not None]
-                metrics = {"measured_min_wall_mm": thickness, "at_mm": point.tolist()}
+                    ("FDM_minimum_mm", fdm_wall_limit),
+                    ("CNC_minimum_mm", cnc_wall_limit),
+                    ("declared_wall_mm", args.wall),
+                ) if limit is not None]
+                metrics = {"measured_min_wall_mm": thickness, "at_mm": point.tolist(),
+                           "thin_regions": thin_regions, "wall_samples": sample_count}
                 if not thresholds:
                     report(PASS, "wall_measurement", detail, target, **metrics)
                 for name, limit in thresholds:
@@ -586,6 +834,38 @@ def run_checks(args):
     if args.measure_wall and walls_measured == len(args.files):
         unchecked.remove("wall_extraction")
         checked.add("wall_extraction")
+
+    for j, path in enumerate(args.obstacle, 1):
+        label = f"obs{j}:{path.name}"
+        target = (label,)
+        try:
+            obs = load_obstacle(resolve_input(path))
+        except (ValueError, OSError) as exc:
+            checked.add(f"obstacle_for_{j}")
+            unchecked.add(f"pairing_for_obs{j}")
+            report(FAIL, "obstacle", f"{label} {exc}", target)
+        except Exception as exc:  # Optional CAD kernel or unavailable backend.
+            unchecked.add(f"obstacle_for_{j}")
+            unchecked.add(f"pairing_for_obs{j}")
+            is_skipped = STEP_BACKEND_HINT in str(exc)
+            backend_skipped |= is_skipped
+            prefix = "BACKEND_SKIPPED: " if is_skipped else ""
+            report(REVIEW, "obstacle", f"{label} {prefix}{exc}", target)
+        else:
+            report(REVIEW if obs[4] else PASS, "obstacle", f"{label} {obs[3]}", target, **obs[6])
+            checked.add(f"obstacle_for_{j}")
+            obstacles.append((label, obs))
+
+    def pair_gap(metrics):
+        if "minimum_distance_mm" in metrics:
+            return float(metrics["minimum_distance_mm"])
+        if "gap_lower_bound_mm" in metrics:
+            return float(metrics["gap_lower_bound_mm"])
+        return 0.0
+
+    design_min_gap = {label: np.inf for label, _ in parts}
+    obstacle_min_gap = {label: np.inf for label, _ in obstacles}
+
     for (x, a), (y, b) in combinations(parts, 2):
         try:
             state, reason, metrics = pair(a, b)
@@ -596,8 +876,41 @@ def run_checks(args):
         if state == REVIEW:
             unchecked.add(f"{pair_id}_resolution")
         report(state, "pair", f"{x} <> {y} {reason}", (x, y), **metrics)
+        gap = pair_gap(metrics)
+        design_min_gap[x] = min(design_min_gap[x], gap)
+        design_min_gap[y] = min(design_min_gap[y], gap)
+
+    for x, a in parts:
+        for y, b in obstacles:
+            try:
+                state, reason, metrics = pair(a, b)
+            except Exception as exc:
+                state, reason, metrics = REVIEW, f"solver error {exc}", {}
+            pair_id = f"pair_{x.split(':')[0]}_{y.split(':')[0]}"
+            checked.add(pair_id)
+            if state == REVIEW:
+                unchecked.add(f"{pair_id}_resolution")
+            report(state, "pair", f"{x} <> {y} {reason}", (x, y), **metrics)
+            gap = pair_gap(metrics)
+            design_min_gap[x] = min(design_min_gap[x], gap)
+            obstacle_min_gap[y] = min(obstacle_min_gap[y], gap)
+
+    # Bidirectional assembly connectivity check: catch isolated design parts and floating obstacles.
+    if parts and (len(parts) + len(obstacles)) >= 2:
+        checked.add("assembly_connectivity")
+        for label, gap in design_min_gap.items():
+            if isfinite(gap) and gap > CONNECTIVITY_GAP_MM + EPS:
+                report(REVIEW, "assembly_connectivity",
+                       f"{label} isolated/floating min_gap_mm={gap:.6g} threshold_mm={CONNECTIVITY_GAP_MM:g}",
+                       (label,), min_gap_mm=gap, threshold_mm=CONNECTIVITY_GAP_MM)
+        for label, gap in obstacle_min_gap.items():
+            if isfinite(gap) and gap > CONNECTIVITY_GAP_MM + EPS:
+                report(REVIEW, "assembly_connectivity",
+                       f"{label} obstacle isolated/floating from design parts min_gap_mm={gap:.6g} threshold_mm={CONNECTIVITY_GAP_MM:g}",
+                       (label,), min_gap_mm=gap, threshold_mm=CONNECTIVITY_GAP_MM)
+
     status = FAIL if FAIL in states else REVIEW if REVIEW in states else PASS
-    return status, records, checked, unchecked
+    return status, records, checked, unchecked, backend_skipped
 
 
 if __name__ == "__main__":

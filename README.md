@@ -6,32 +6,33 @@
 
 **在打印或加工前，自动查出 AI 生成零件的装配干涉和薄壁。** 这个 [Agent Skill](https://agentskills.io/specification) 提供自适应 CAD 工具链、确定性标准查表与 STEP/STL 一键验收。
 
-![有 Skill 组桌面机械臂的主视图、俯视图、右视图及等轴测图](docs/assets/desktop_arm_4view.png)
+![Skill v1.8.0 桌面 4-DOF 机械臂的前右与后左双等轴测展示图](docs/assets/desktop_arm_dual_iso.png)
+
+![桌面 4-DOF 机械臂共轴爆炸视图（含虚线装配轨迹与 ISO 6433 磁力线编号气泡）](docs/assets/desktop_arm_exploded.png)
 
 <details>
-<summary>查看 y = 0 mm 轴系剖视图</summary>
+<summary>查看工程四视图（阶梯语义配色 + 双光源）</summary>
 
-![沿回转轴剖切并保留 y ≥ 0 mm 一侧的桌面机械臂](docs/assets/desktop_arm_axis_section.png)
+![桌面 4-DOF 机械臂主视图、俯视图、右视图及等轴测图](docs/assets/desktop_arm_4view.png)
 
 </details>
 
 ## 真实盲测 A/B · 4-DOF 桌面机械臂
 
-两组均使用同一段两句话中文提示词、同一模型的 Medium 档位，零预设设计方案。B 组加载 Skill。展示图使用 B 组全部 36 个保持装配坐标的 STL，以 `harness.py render --palette semantic --clean` 渲染。
+两组均在 Google Antigravity 桌面端使用同一段简短中文需求、零预设方案独立生成。B 组加载 Skill `v1.8.0`。上方展示图由 B 组全部 28 个装配坐标 STL（11 个打印件 + 5 颗舵机 + 6 颗滚动轴承 + 6 组 GB/T 70.1 无螺纹简化紧固件）经 `harness.py render` 直接渲染输出（纯 NumPy + Matplotlib，零商业渲染器依赖）。
 
-| 检查项 | A · 无 Skill · DeskArm4 | B · Skill v1.7.1 · desktop_arm_v1 |
+| 检查项 | A · 无 Skill（盲测基线） | B · Skill v1.8.0（Antigravity 实测） |
 | --- | --- | --- |
-| 驱动 | 5 × Hitec HS-645MG | 4 × MG996R + 1 × SG90 |
-| 轴系支承 | 仅肩轴有轴承，J3、J4 为舵机侧单侧悬臂 | J1–J4 均有滚动支承。J1 用 1 × 6808-ZZ 支承回转轴颈，J2–J4 为驱动侧与对侧 625-ZZ 双侧支承，共 3 × 625-ZZ。 |
-| 标准件 | 给出紧固件规格，无标准号 | GB/T 70.1 螺钉，GB/T 5277 通孔选型基准 |
-| 打印件壁厚抽样 | **5/19 个 STL 壁厚 FAIL**，低于 1.2 mm，最薄 **0.051 mm** | **13/13 个 STL 壁厚 PASS**，0 FAIL，最薄 **1.60 mm**，承力臂件 **≥ 1.75 mm** |
-| 静态干涉 | — | **36 个 STEP 实体、630 对，0 体积干涉** |
-| 运动采样 | — | **82 个整机姿态**在 0.01 mm³ 报告阈值下均无碰撞，**左右夹指各 21 步**直线扫掠通过 |
+| 驱动与轴向链 | 缺少外购件参考实体，未闭合轴向安装链 | 3 × MG996R + 2 × MG90S，**J1–J5 轴向链闭合**（外购驱动与硬件实装入总装） |
+| 轴系支承与标准件 | **0 轴承、0 国标** | **6 颗 GB/T 276 滚动轴承**（608 / 605 / 604）+ **6 组 GB/T 70.1 简化紧固件** |
+| 打印件壁厚抽样 | **4/10 个 STL 壁厚 FAIL**（< 1.2 mm），最薄 **0.52 mm** | **11/11 个 STL 壁厚 PASS**，0 FAIL，最薄 **1.30 mm** |
+| 静态干涉 | 无完整总装干涉闭环 | **OCCT 176/176 对，0 干涉**（含 `--obstacle` 参考硬件与双向孤立件校验） |
+| 运动扫掠 | **0 运动扫掠** | **7 组 STEP 运动扫掠全 PASS** |
 
-两组按独立打印 STL 逐件用同一 `check.py --measure-wall --process FDM --material PLA` 命令复算。13/13 指壁厚项。B 组静态审查有 26 对接触或近接触保留为 REVIEW。横线表示 A 组缺少同口径结果，实物配合、负载及采样点之间的运动仍需核验。
+两组均使用同一 `check.py --measure-wall --process FDM --material PLA` 口径逐件复核打印 STL 壁厚；B 组静态与运动检查通过 `harness.py audit` 在独立 OCCT/CAD 环境中执行。实物配合公差、结构载荷强度与采样点之间的瞬时间隙仍需在打样装配阶段实测复核。
 
 - **公制双标（GB/T & ISO）**。支持公制标准件及配合，涵盖适用的 DIN。优先按用户指定的标准选型。未指定时，中文输入默认 GB/T，英文输入默认 ISO 及适用的 DIN。模型采用 mm、右手坐标系和 +Z 默认打印方向。
-- **无界面出图**。按零件角色自动配色，用 `--clean` 输出白底展示图，用 `--section` 沿指定平面裁剪。`--palette indexed` 可使用原有轮换配色。
+- **无界面工业出图**。采用阶梯语义配色（对称左右件同色）与双光源半球光照，支持 `--clean` 白底四视图、`--dual-iso` 双等轴测展示图、`--explode` / `--explode-plan` 共轴规范爆炸视图（含虚线轨迹与 ISO 6433 磁力线编号气泡）及 `--section` 剖视图。`--palette indexed` 可使用原有轮换配色。
 
 ## 适用场景
 
@@ -47,7 +48,7 @@
 | CadQuery | 无界面 Python | STEP、STL |
 | FreeCADCmd | 无界面命令行 | STEP、STL |
 | OpenSCAD | 无界面命令行 | STL |
-| SolidWorks | VBA 宏或 COM | STEP、STL |
+| SolidWorks | VBA 宏或 COM / `sw_bridge.py` 原生打包 | STEP、STL、`.SLDPRT`/`.SLDASM` |
 | Siemens NX / UG | 通过 `run_journal` 执行 NX Open Journal | STEP、STL |
 
 STL 兜底流程可接收已有网格。外部 CAD 与 Python CAD 分进程运行，按公共装配坐标和 mm 交接。禁止把 FreeCAD 内置 Python 加入 `PYTHONPATH`。STEP 校验使用探测到的 `cad_executable`。
@@ -96,7 +97,7 @@ ln -s "$(pwd -P)/skills/cad-modeling-standards" "$HOME/.agents/skills/"
 
 ### Google Antigravity 桌面端
 
-复制完整的 `skills/cad-modeling-standards` 文件夹到以下位置之一。
+复制完整的 `skills/cad-modeling-standards` 文件夹到以下位置之一（**Windows 下请直接实体复制文件夹，勿使用跨盘符 Junction 目录联接**，跨盘符 Junction 会被 Antigravity 技能扫描器跳过）。
 
 - 项目级使用 `<workspace>/.agents/skills/cad-modeling-standards/`，兼容旧的 `.agent/skills/`。
 - 全局使用 `~/.gemini/config/skills/cad-modeling-standards/`。
@@ -128,7 +129,7 @@ uv run --no-sync python skills/cad-modeling-standards/scripts/harness.py audit e
 
 `env` 沿用用户级缓存。工具变更后用 `env --refresh` 重扫，登记方式可用 `env --help` 查看。[命令参考](skills/cad-modeling-standards/references/check.md)
 
-v1.7.1 本地回归在独立 CAD Python 中通过 **90/90**，按 GitHub Actions 的 Python 3.12 最小依赖配置通过 **84/84**。PCB 示例在两套环境通过，其中独立 CAD Python 也通过 `--step` 校验。[完整日志](skills/cad-modeling-standards/tests/selftest.log)
+v1.8.0 本地回归在独立 CAD Python 中通过 **102/102**，按 GitHub Actions 的 Python 3.12 最小依赖配置通过 **95/95**；并已完成 Windows 本机 SolidWorks 2024 `sw package` / `interference` / `views` 真机冒烟验证。PCB 示例在两套环境通过，其中独立 CAD Python 也通过 `--step` 校验。[完整日志](skills/cad-modeling-standards/tests/selftest.log)
 
 ## PCB 装配预览
 
@@ -216,7 +217,8 @@ PASS 1:clear.stl <> 2:board.stl STL separated, narrow phase clear
     │   ├── check_motion.py
     │   ├── harness.py
     │   ├── lookup_std.py
-    │   └── render_views.py
+    │   ├── render_views.py
+    │   └── sw_bridge.py
     └── tests/
         ├── selftest.py
         └── selftest.log

@@ -22,6 +22,9 @@ PACKAGES = ("numpy", "scipy", "matplotlib", "build123d", "cadquery")
 CAD_BACKENDS = ("build123d", "cadquery")
 MAX_PYTHON_PROBES = 12
 DISCOVERY_SECONDS = 4.0
+MAX_SUBPROCESS_SECONDS = 2.0
+REGISTRY_SECONDS = 0.8
+DRIVE_SCAN_SECONDS = 1.2
 DRIVE_SKIP = frozenset(("windows", "users", "programdata", "$recycle.bin",
                         "system volume information", "recovery", "perflogs", "msocache"))
 TOOLS = ("freecadcmd", "openscad", "solidworks", "nx")
@@ -238,30 +241,50 @@ def child_dirs(parent, deadline):
 
 
 def drive_candidates(drives, deadline):
-    """Inspect at most two directory levels, sharing one deadline across drives."""
+    """Inspect at most two directory levels, sharing one deadline fairly across drives."""
     tools, pythons = {}, []
-    parents = drives
     interpreter = "Scripts/python.exe" if os.name == "nt" else "bin/python"
-    for depth in range(2):
-        next_level = []
-        for parent in parents:
-            if monotonic() >= deadline:
-                return tools, pythons
-            for folder in child_dirs(parent, deadline):
-                name = folder.name.casefold()
-                if depth == 0 and (name.startswith(".") or name in DRIVE_SKIP):
-                    continue
-                if depth == 0:
-                    next_level.append(folder)
-                for product, tool in (("freecad", "freecadcmd"), ("openscad", "openscad")):
-                    if tool not in tools and name.startswith(product):
-                        path = next((p for p in tool_files(tool, folder) if file_exists(p)), None)
-                        if path is not None:
-                            tools[tool] = path
-                if (not freecad_directory(folder) and file_exists(folder / "pyvenv.cfg")
-                        and file_exists(folder / interpreter)):
-                    pythons.append(folder / interpreter)
-        parents = next_level
+    per_drive_level1 = []
+
+    def inspect_folder(folder):
+        name = folder.name.casefold()
+        for product, tool in (("freecad", "freecadcmd"), ("openscad", "openscad")):
+            if tool not in tools and name.startswith(product):
+                path = next((p for p in tool_files(tool, folder) if file_exists(p)), None)
+                if path is not None:
+                    tools[tool] = path
+        if (not freecad_directory(folder) and file_exists(folder / "pyvenv.cfg")
+                and file_exists(folder / interpreter)):
+            pythons.append(folder / interpreter)
+
+    for drive in drives:
+        if monotonic() >= deadline:
+            return tools, pythons
+        children = []
+        for folder in child_dirs(drive, deadline):
+            name = folder.name.casefold()
+            if name.startswith(".") or name in DRIVE_SKIP:
+                continue
+            inspect_folder(folder)
+            children.append(folder)
+        if children:
+            # Prefer non-system-program directories first so custom CAD tool folders are visited early.
+            children.sort(key=lambda p: p.name.casefold().startswith("program files"))
+            per_drive_level1.append(children)
+
+    # Interleave level-1 folders across drives so a crowded C:\ cannot starve D:\ or E:\.
+    depth1_parents = []
+    max_len = max((len(group) for group in per_drive_level1), default=0)
+    for index in range(max_len):
+        for group in per_drive_level1:
+            if index < len(group):
+                depth1_parents.append(group[index])
+
+    for parent in depth1_parents:
+        if monotonic() >= deadline:
+            return tools, pythons
+        for folder in child_dirs(parent, deadline):
+            inspect_folder(folder)
     return tools, pythons
 
 
@@ -329,12 +352,23 @@ def find_tool(tool, records, roots, deadline):
     return None
 
 
+def remaining_budget(deadline, cap=MAX_SUBPROCESS_SECONDS):
+    if deadline is None:
+        return cap
+    remaining = deadline - monotonic()
+    if remaining <= 0.05:
+        return 0.0
+    return min(cap, remaining)
+
+
 def command_output(command, timeout):
+    if timeout is None or timeout <= 0:
+        return None
     env = os.environ.copy()
     for key in ("PYTHONPATH", "PYTHONHOME"):
         env.pop(key, None)
     try:
-        result = subprocess.run(command, capture_output=True, text=True,
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                 errors="replace", timeout=timeout, env=env,
                                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     except (OSError, subprocess.TimeoutExpired):
@@ -443,7 +477,7 @@ def freecad_python(path):
         return True
 
 
-def python_candidates(disk_pythons, roots=()):
+def python_candidates(disk_pythons, roots=(), deadline=None):
     for key in ("VIRTUAL_ENV", "CONDA_PREFIX"):
         if os.environ.get(key):
             yield from environment_python(Path(os.environ[key]))
@@ -451,7 +485,12 @@ def python_candidates(disk_pythons, roots=()):
     for root in roots:
         for prefix in (root, *shallow_glob(root, "*")):
             yield from environment_python(prefix)
+    # Prioritize shallowly discovered venvs (e.g. D:\CAD_Tools\cad_env) before global launchers.
+    yield from disk_pythons
     home = Path.home()
+    for anchor in dict.fromkeys((Path.cwd(), CHECKOUT, home)):
+        for name in (".venv", "venv"):
+            yield from environment_python(anchor / name)
     try:
         entries = (home / ".conda" / "environments.txt").read_text(encoding="utf-8-sig")
     except (OSError, UnicodeError):
@@ -463,15 +502,11 @@ def python_candidates(disk_pythons, roots=()):
                 yield from environment_python(prefix)
     if os.name == "nt":
         launcher = shutil.which("py")
-        if launcher:
-            result = command_output([str(Path(launcher).absolute()), "-0p"], timeout=3)
+        budget = remaining_budget(deadline, cap=1.5)
+        if launcher and budget > 0:
+            result = command_output([str(Path(launcher).absolute()), "-0p"], timeout=budget)
             if result is not None:
                 yield from launcher_paths(result.stdout + "\n" + result.stderr)
-
-    for anchor in dict.fromkeys((Path.cwd(), CHECKOUT, home)):
-        for name in (".venv", "venv"):
-            yield from environment_python(anchor / name)
-    yield from disk_pythons
 
 
 def unique_pythons(candidates):
@@ -487,7 +522,7 @@ def unique_pythons(candidates):
                 yield path
 
 
-def select_cad_python(packages, disk_pythons, roots=()):
+def select_cad_python(packages, disk_pythons, roots=(), deadline=None):
     names = (*CAD_BACKENDS, "numpy")
     available = {name: packages[name]["installed"] for name in names}
     if any(available[name] for name in CAD_BACKENDS):
@@ -495,9 +530,14 @@ def select_cad_python(packages, disk_pythons, roots=()):
     code = ("import importlib.util as u, json; "
             f"print(json.dumps({{name: u.find_spec(name) is not None for name in {names!r}}}))")
     checked = 1
-    for path in islice(unique_pythons(python_candidates(disk_pythons, roots)), MAX_PYTHON_PROBES):
+    candidates = python_candidates(disk_pythons, roots) if deadline is None else python_candidates(
+        disk_pythons, roots, deadline=deadline)
+    for path in islice(unique_pythons(candidates), MAX_PYTHON_PROBES):
+        timeout = 3 if deadline is None else remaining_budget(deadline, cap=MAX_SUBPROCESS_SECONDS)
+        if timeout <= 0:
+            break
         checked += 1
-        result = command_output([str(path), "-I", "-B", "-c", code], timeout=3)
+        result = command_output([str(path), "-I", "-B", "-c", code], timeout=timeout)
         if result is None:
             continue
         try:
@@ -532,12 +572,13 @@ def scan(settings, env_dirs, registered_packages=None):
     packages = {name: package_info(name) for name in PACKAGES}
     roots = tuple(Path(value) for value in dict.fromkeys(settings["extra_search_dirs"] + env_dirs))
     issues = []
-    deadline = monotonic() + DISCOVERY_SECONDS
+    start = monotonic()
+    deadline = start + DISCOVERY_SECONDS
     records = ()
     if os.name == "nt":
         import winreg
 
-        records = tuple(uninstall_records(winreg, deadline))
+        records = tuple(uninstall_records(winreg, min(deadline, start + REGISTRY_SECONDS)))
     paths = {}
     for name in TOOLS[:2]:
         pinned_tool = settings["registered_tools"].get(name)
@@ -549,15 +590,20 @@ def scan(settings, env_dirs, registered_packages=None):
                      f"The registered {name} executable was inaccessible. Automatic discovery was run.",
                      f"Reconnect it and run --refresh, or replace it with --set-tool {name}=PATH.")
         paths[name] = find_tool(name, records, roots, deadline)
-    disk_tools, disk_pythons = drive_candidates(windows_drives(), deadline)
+    drive_deadline = min(deadline, monotonic() + DRIVE_SCAN_SECONDS)
+    disk_tools, disk_pythons = drive_candidates(windows_drives(), drive_deadline)
     tools = {}
     for name, path in paths.items():
         path = path or disk_tools.get(name)
-        timeout = (DISCOVERY_SECONDS if path and str(path) == settings["registered_tools"].get(name)
-                   else deadline - monotonic())
+        if path and str(path) == settings["registered_tools"].get(name):
+            timeout = remaining_budget(deadline, cap=MAX_SUBPROCESS_SECONDS)
+        else:
+            timeout = remaining_budget(deadline, cap=1.5)
         tools[name] = {"installed": path is not None, "executable": str(path) if path else None,
                        "version": tool_version(path, timeout) if path else None}
-    tools["solidworks"] = {"installed": solidworks_registered(), "executable": None, "version": None}
+    sw_installed = solidworks_registered()
+    tools["solidworks"] = {"installed": sw_installed, "executable": None, "version": None,
+                           "win32com": util.find_spec("win32com") is not None if sw_installed else False}
     pinned_nx = settings["registered_tools"].get("nx")
     nx = Path(pinned_nx) if pinned_nx and file_exists(Path(pinned_nx)) else None
     if nx is None:
@@ -565,8 +611,7 @@ def scan(settings, env_dirs, registered_packages=None):
             diagnose(issues, "registered_tool_unavailable", "warning",
                      "The registered nx executable was inaccessible. Automatic discovery was run.",
                      "Reconnect it and run --refresh, or replace it with --set-tool nx=PATH.")
-        # Preserve the discovery budget and precedence of the original tools.
-        nx = find_nx(records, roots, monotonic() + DISCOVERY_SECONDS)
+        nx = find_nx(records, roots, deadline)
     tools["nx"] = {"installed": nx is not None, "executable": str(nx) if nx else None, "version": None}
     pinned = settings["registered_python"]
     if pinned and registered_packages is None and file_exists(Path(pinned)) and not freecad_python(Path(pinned)):
@@ -580,7 +625,7 @@ def scan(settings, env_dirs, registered_packages=None):
             diagnose(issues, "registered_python_unavailable", "warning",
                      "The registered CAD interpreter could not be used. Automatic discovery was run.",
                      "Reconnect the directory and run --refresh, or replace it with --set-python.")
-        cad_executable, cad_packages, checked = select_cad_python(packages, disk_pythons, roots)
+        cad_executable, cad_packages, checked = select_cad_python(packages, disk_pythons, roots, deadline=deadline)
     if not any(cad_packages[name] for name in CAD_BACKENDS):
         diagnose(issues, "missing_cad_python", "warning",
                  f"No build123d or cadquery discovered in {checked} inspected Python interpreter(s).",
@@ -658,6 +703,8 @@ def describe_workflow(data):
         if engine == "nx" and available and not nx_journal(tools[engine]["executable"]):
             mode = "none"
             notes.append("ugraf proves installation only; locate run_journal to enable batch modeling.")
+        if engine == "solidworks" and available and tools[engine].get("win32com") is False:
+            notes.append("Install pywin32 in the launcher Python to enable automated SolidWorks packaging (sw_bridge.py).")
         matrix[engine] = {"available": available, "modeling_mode": mode,
                           "export_formats": ["step", "stl"] if exports_step else ["stl"],
                           "supported_checks": checks, "degradation_notes": notes}

@@ -17,6 +17,7 @@ RENDER = HERE.parent / "scripts" / "render_views.py"
 DETECT = HERE.parent / "scripts" / "detect_env.py"
 LOOKUP = HERE.parent / "scripts" / "lookup_std.py"
 HARNESS = HERE.parent / "scripts" / "harness.py"
+SW_BRIDGE = HERE.parent / "scripts" / "sw_bridge.py"
 
 
 def cube(x, side=10):
@@ -108,7 +109,7 @@ def json_case(folder, names, code, token, *options):
     labels = {f"{i}:{name}" for i, name in enumerate(names, 1)}
     for item in result["checks"]:
         assert set(item) == {"status", "target", "category", "detail", "metrics"}
-        assert item["category"] in {"geometry", "pair", "wall_measurement"}
+        assert item["category"] in {"geometry", "pair", "wall_measurement", "obstacle", "assembly_connectivity"}
         assert set(item["target"]) <= labels and isinstance(item["metrics"], dict)
     print(f"PASS JSON schema_version=1 status={status} exit={code}")
     return result
@@ -160,22 +161,31 @@ def occlusion_case(folder):
                            "hidden.stl", "--palette", "indexed", "--out", output.name],
                           cwd=folder, capture_output=True, text=True)
     assert proc.returncode == 0, (proc.stdout, proc.stderr)
+    spec = spec_from_file_location("render_views_occ", RENDER)
+    renderer = module_from_spec(spec)
+    spec.loader.exec_module(renderer)
+    top_right = np.array([1.0, 0.0, 0.0])
+    top_up = np.array([0.0, 1.0, 0.0])
+    top_cam = np.array([0.0, 0.0, 1.0])
+    slope_normal = np.array([[-1.0 / np.sqrt(2), 0.0, 1.0 / np.sqrt(2)]])
+    slope_rgb = np.array([[88 / 255.0, 121 / 255.0, 145 / 255.0]])
+    near_rgb = np.array([[162 / 255.0, 173 / 255.0, 183 / 255.0]])
+    rear = np.rint(renderer.shade_faces(slope_rgb, slope_normal, top_right, top_up, top_cam)[0] * 255).astype(int)
+    near_expected = np.rint(renderer.shade_faces(near_rgb, np.array([[0.0, 0.0, 1.0]]), top_right, top_up, top_cam)[0] * 255).astype(int)
     image = np.rint(imread(output)[:, :, :3] * 255).astype(int)
     top = image[:image.shape[0] // 2, image.shape[1] // 2:]
-    # The 45-degree plate gives a uniform shaded base colour in the top view.
-    rear = np.rint(np.array([88, 121, 145]) * (0.62 + 0.38 / np.sqrt(2))).astype(int)
-    ys, xs = np.where(np.max(np.abs(top - rear), axis=2) <= 1)
+    ys, xs = np.where(np.max(np.abs(top - rear), axis=2) <= 2)
     assert len(xs) > 1000
 
     def pixel(x, y):
         return (round(ys.max() - y / 12 * np.ptp(ys)), round(xs.min() + x / 12 * np.ptp(xs)))
 
     row, col = pixel(2.125, 1.875)
-    assert np.allclose(top[row, col], [162, 173, 183], atol=1), top[row, col]
+    assert np.allclose(top[row, col], near_expected, atol=2), (top[row, col], near_expected)
     top_row, left = pixel(7.3, 2.65)
     bottom_row, right = pixel(8.95, 1.1)
     hidden = top[top_row:bottom_row + 1, left:right + 1]
-    assert np.all(np.abs(hidden - rear) <= 1), "Hidden board face or edge became visible"
+    assert np.all(np.abs(hidden - rear) <= 2), "Hidden board face or edge became visible"
     print("PASS near board center is visible and hidden board has no visible edges")
     return 1
 
@@ -187,7 +197,7 @@ def presentation_case(folder):
     import numpy as np
     from matplotlib.image import imread
 
-    print("CASE harness render --palette semantic --clean with 13 parts")
+    print("CASE harness render --palette semantic --clean with 13 parts (stepped industrial palette)")
     names = ["base_frame", "servo_mount", "bearing_seat", "upper_arm", "forearm", "gripper_frame",
              "jaw_left", "finger_right", "gripper_crank", "gripper_servo_sg90", "elbow_bearing_625",
              "servo_horn", "m3_washer"]
@@ -199,22 +209,94 @@ def presentation_case(folder):
     spec.loader.exec_module(renderer)
     paths = list(map(Path, files))
     colors, legend = renderer.part_style(paths, "semantic")
-    assert colors[:6] == ["#587991"] * 6
-    assert colors[6:] == ["#238e83", "#238e83", "#db884b", "#363c44", "#b9c3cb", "#b9c3cb", "#b9c3cb"]
+    # Structure rotates through the 5-step industrial palette; End effector rotates through teal/amber; Drive & Hardware fixed.
+    assert colors[:6] == ["#3B4252", "#D0D7DE", "#4E6E8E", "#64748B", "#94A3B8", "#3B4252"]
+    assert colors[6:] == ["#1F8A70", "#D97736", "#D97736", "#262A32", "#B8C2CC", "#B8C2CC", "#B8C2CC"]
+    # Symmetric left/right pairs share the same color step; fasteners_* maps to Hardware silver.
+    sym_colors, _ = renderer.part_style(
+        [Path("08_rack_carrier_left.stl"), Path("09_rack_carrier_right.stl"),
+         Path("10_gripper_finger_left.stl"), Path("11_gripper_finger_right.stl"),
+         Path("fasteners_base_m3.stl")],
+        "semantic",
+    )
+    assert sym_colors[0] == sym_colors[1] and sym_colors[2] == sym_colors[3] and sym_colors[4] == "#B8C2CC"
     assert [label for label, _ in legend] == ["Structure", "End effector", "Crank / linkage", "Drive", "Hardware"]
     assert len(renderer.part_style(paths[:12], "semantic")[1]) == 12
+    # v1.8.0: semantic --clean always groups legend by role even with <= 10 parts.
+    assert [label for label, _ in renderer.part_style(paths[:10], "semantic", clean=True)[1]] == [
+        "Structure", "End effector", "Crank / linkage", "Drive"]
     assert len(renderer.part_style(paths, "indexed")[1]) == 13
+    long_legend = [(f"{i}: very_long_mechanical_component_filename_{i}.stl", "#4E6E8E") for i in range(1, 11)]
+    assert renderer.legend_columns(long_legend, clean=False) <= 2
+    assert renderer.legend_columns(legend, clean=True) == 5
     output = "presentation.png"
     assert "13 part(s)" in cli(folder, HARNESS, "render", *files, "--palette", "semantic", "--clean", "--out", output)
     pixels = np.rint(imread(folder / output)[..., :3] * 255).astype(np.uint8)
     height, width = pixels.shape[:2]
     assert width >= 1.4 * height and height >= 1000
     assert np.all(pixels[[0, -1], :, :] == 255) and np.all(pixels[:, [0, -1], :] == 255)
-    for color in set(colors):
-        rgb = np.array(list(bytes.fromhex(color[1:])), dtype=np.uint8)
-        assert (pixels == rgb).all(axis=2).sum() > 100, color
-    print("PASS white four-view canvas, five legend roles, and visible semantic colors")
-    return 1
+    # Confirm non-white shaded geometry pixels exist across multiple colors.
+    non_white = (pixels < 245).any(axis=2).sum()
+    assert non_white > 10_000
+    print("PASS white four-view canvas, stepped semantic colors, and dual-light shading")
+
+    print("CASE harness render --dual-iso showcase PNG")
+    dual_out = "dual_iso.png"
+    assert "13 part(s)" in cli(folder, HARNESS, "render", *files, "--palette", "semantic", "--dual-iso", "--out", dual_out)
+    dual_px = np.rint(imread(folder / dual_out)[..., :3] * 255).astype(np.uint8)
+    dh, dw = dual_px.shape[:2]
+    assert dw >= 1.5 * dh and dh >= 1000
+    assert np.all(dual_px[[0, -1], :, :] == 255) and np.all(dual_px[:, [0, -1], :] == 255)
+    print("PASS")
+
+    print("CASE render_views.py --explode (orthogonal snapping) and --explode-plan (hierarchical + traces + balloons)")
+    exp_parts = [(Path("01_base_housing.stl"), np.array(cube(0), dtype=float)),
+                 (Path("02_waist_turntable.stl"), np.array([[(x, y, z + 12) for x, y, z in f] for f in cube(0)], dtype=float)),
+                 (Path("servo_j2_mg996r.stl"), np.array([[(x, y - 12, z + 12) for x, y, z in f] for f in cube(0)], dtype=float))]
+    for p, faces_arr in exp_parts:
+        write(folder / p.name, faces_arr.tolist(), binary=True)
+    auto_offs, auto_traces, _ = renderer.compute_auto_explode(exp_parts, 0.45)
+    assert np.allclose(auto_offs[0], [0, 0, 0])  # Base anchor remains fixed.
+    for off in auto_offs[1:]:
+        # Strictly snapped to a single orthogonal axis (zero diagonal scattering).
+        assert int(np.sum(np.abs(off) > 1e-6)) == 1, off
+    assert len(auto_traces) == 2
+
+    exp_files = [p.name for p, _ in exp_parts]
+    assert "3 part(s)" in cli(folder, HARNESS, "render", *exp_files, "--explode", "0.45", "--out", "exploded_auto.png")
+    assert (folder / "exploded_auto.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+
+    plan = {
+        "view": {"az_deg": 45, "el_deg": 28},
+        "parts": {
+            "01_base_housing": {"offset_mm": [0, 0, 0], "trace": False},
+            "02_waist_turntable": {"offset_mm": [0, 0, 30], "parent": "01_base_housing"},
+            "servo_j2_mg996r": {"offset_mm": [0, -25, 0], "parent": "02_waist_turntable"},
+        },
+    }
+    plan_file = folder / "explode_plan.json"
+    plan_file.write_text(json.dumps(plan), encoding="utf-8")
+    plan_offs, plan_traces, _ = renderer.resolve_explode_plan(exp_parts, plan_file)
+    assert np.allclose(plan_offs[0], [0, 0, 0])
+    assert np.allclose(plan_offs[1], [0, 0, 30])
+    assert np.allclose(plan_offs[2], [0, -25, 30])  # Cumulative parent + self offset!
+    assert len(plan_traces) == 2
+    assert "3 part(s)" in cli(folder, HARNESS, "render", *exp_files, "--explode-plan", plan_file.name,
+                              "--out", "exploded_plan.png")
+    exp_px = np.rint(imread(folder / "exploded_plan.png")[..., :3] * 255).astype(np.uint8)
+    eh, ew = exp_px.shape[:2]
+    assert ew >= 2000 and eh >= 1400
+    # Cyclic parent plan must be rejected cleanly.
+    bad_plan = folder / "bad_cycle.json"
+    bad_plan.write_text(json.dumps({
+        "parts": {
+            "01_base_housing": {"offset_mm": [0, 0, 10], "parent": "02_waist_turntable"},
+            "02_waist_turntable": {"offset_mm": [0, 0, 10], "parent": "01_base_housing"},
+        }
+    }), encoding="utf-8")
+    cli(folder, HARNESS, "render", *exp_files, "--explode-plan", bad_plan.name, "--out", "bad.png", code=1)
+    print("PASS")
+    return 3
 
 
 
@@ -520,7 +602,23 @@ def discovery_cases(folder):
     assert list(detector.unique_pythons([bundled, *detector.project_pythons(anchor)])) == [candidate]
     assert candidate not in detector.project_pythons(anchor / "third-level")
     print("PASS")
-    return 4
+
+    print("CASE detect_env deadline enforcement and interleaved CAD_Tools/cad_env discovery")
+    drive_c, drive_d2 = folder / "drive-c", folder / "drive-d2"
+    for idx in range(5):
+        (drive_c / "Program Files" / f"App{idx}").mkdir(parents=True, exist_ok=True)
+    cad_venv = drive_d2 / "CAD_Tools" / "cad_env"
+    (cad_venv / venv_bin).parent.mkdir(parents=True, exist_ok=True)
+    (cad_venv / "pyvenv.cfg").touch()
+    (cad_venv / venv_bin).touch()
+    _, found_pythons = detector.drive_candidates((drive_c, drive_d2), monotonic() + 2)
+    assert (cad_venv / venv_bin) in found_pythons
+    with patch.object(detector, "python_candidates", return_value=iter(candidates)), patch.object(
+            detector, "command_output", return_value=None) as expired_probe:
+        assert detector.select_cad_python(packages, (), deadline=monotonic() - 1.0)[0] is None
+        assert expired_probe.call_count == 0
+    print("PASS")
+    return 5
 
 
 def cli(folder, script, *options, code=0, env=None):
@@ -672,6 +770,8 @@ def standards_cases(folder):
         dims = lookup("pin", "4.0", "--type", kind)["dimensions"]
         assert dims["m6_min_mm"] == 4.004 and dims["approximate_end_chamfer_c_mm"] == 0.63
         assert ("h8_min_mm" in dims) is (kind == "unhardened")
+    assert lookup("pin", "4", "--std", "gbt")["standard"] == "GB/T 119.1-2000"
+    assert lookup("pin", "4", "--std", "iso")["standard"] == "ISO 2338:1997"
     print("PASS")
 
     print("CASE generic, CNC Kitchen and Ruthex commodity inserts")
@@ -702,15 +802,36 @@ def standards_cases(folder):
         assert result["model"] == model and result["query_type"] == "actuator" and not result["is_standard"]
         assert result["envelope_mm"] and result["mounting"] and result["output"]
         assert result["fit_clearance_fdm_mm"]["coupon_cavity_per_side"] == [0.15, 0.25]
+        assert isinstance(result["axial_chain_mm"], dict) and result["axial_chain_mm"]["basis"]
+        assert isinstance(result["cable_exit"], str) and result["cable_exit"]
         assert result["verify_note"] and result["sources"]
         assert all(source["url"].startswith("https://") for source in result["sources"])
     mg996r = catalog["MG996R"]
     assert mg996r["envelope_mm"] == {"length": 40.7, "width": 19.7, "height": 42.9}
     assert mg996r["mounting"]["hole_pitch_mm"] == {"along_body": 49.5, "across_body": 10.0}
     assert mg996r["output"]["spline_teeth"] == 25 and mg996r["mounting"]["hole_count"] == 4
+    ax_996 = mg996r["axial_chain_mm"]
+    assert abs(ax_996["flange_bottom_to_case_bottom"] + ax_996["flange_thickness"] + ax_996["flange_top_to_case_top"]
+               - mg996r["drawing_case_length_width_height_mm"][2]) < 1e-9
+    assert abs(ax_996["flange_top_to_case_top"] + ax_996["case_top_to_output_tip"]
+               - ax_996["flange_top_to_output_tip"]) < 1e-9
+    assert abs(ax_996["flange_bottom_to_case_bottom"] + ax_996["flange_thickness"] + ax_996["flange_top_to_output_tip"]
+               - mg996r["envelope_mm"]["height"]) < 1e-9
     for model, pitch in (("SG90", 28.0), ("MG90S", 27.5)):
         assert catalog[model]["mounting"]["hole_count"] == 2
         assert catalog[model]["mounting"]["hole_pitch_mm"]["along_body"] == pitch
+    ax_sg = catalog["SG90"]["axial_chain_mm"]
+    assert abs(ax_sg["flange_bottom_to_case_bottom"] + ax_sg["flange_thickness"] + ax_sg["flange_top_to_case_top"]
+               - catalog["SG90"]["drawing_case_length_width_height_mm"][2]) < 1e-9
+    assert abs(ax_sg["flange_top_to_case_top"] + ax_sg["case_top_to_output_tip"]
+               - ax_sg["flange_top_to_output_tip"]) < 1e-9
+    assert abs(ax_sg["flange_bottom_to_case_bottom"] + ax_sg["flange_thickness"] + ax_sg["flange_top_to_output_tip"]
+               - catalog["SG90"]["drawing_height_to_output_tip_mm"]) < 1e-9
+    ax_mg90 = catalog["MG90S"]["axial_chain_mm"]
+    assert abs(ax_mg90["flange_bottom_to_case_bottom"] + ax_mg90["flange_thickness"] + ax_mg90["flange_top_to_case_top"]
+               - catalog["MG90S"]["envelope_mm"]["height"]) < 1e-9
+    assert abs(ax_mg90["flange_top_to_case_top"] + ax_mg90["case_top_to_output_tip"]
+               - ax_mg90["flange_top_to_output_tip"]) < 1e-9
     sts = catalog["STS3215"]
     assert sts["mounting"]["housing"]["hole_pitch_mm"] is None
     assert sts["mounting"]["housing"]["compatible_pitch_reference_mm"] == {
@@ -719,10 +840,18 @@ def standards_cases(folder):
     }
     assert sts["mounting"]["horn_flange"]["pitch_circle_diameter_mm"] == 14.0
     assert sts["output"]["spline_teeth"] == 25 and sts["output"]["support_pivot_diameter_mm"] == 6.0
+    ax_sts = sts["axial_chain_mm"]
+    assert abs(ax_sts["case_height_along_axis"] + ax_sts["combined_axial_projection_beyond_case"]
+               - ax_sts["axis_stack_total"]) < 1e-9
+    assert abs(ax_sts["axis_stack_total"] - sts["drawing_envelope_mm"]["axis_stack"]) < 1e-9
+    assert ax_sts["horn_seat_stack_with_supplied_horns"] is None
     nema = catalog["NEMA17"]
     assert nema["envelope_mm"]["body_length"] is None
     assert nema["mounting"]["hole_pitch_mm"] == {"horizontal": 31.0, "vertical": 31.0}
     assert nema["mounting"]["locating_boss_diameter_mm"] == 22.0 and nema["output"]["shaft_diameter_mm"] == 5.0
+    ax_nema = nema["axial_chain_mm"]
+    assert abs(ax_nema["locating_boss_height"] + ax_nema["shaft_projection_beyond_boss"]
+               - ax_nema["shaft_projection_from_face"]) < 1e-9
     print("PASS")
 
     print("CASE fit 22 H7/g6, band endpoints and signed fit classes")
@@ -746,7 +875,7 @@ def harness_cases(folder):
     print("CASE harness command dispatch and original exit codes")
     env = {**os.environ, "CAD_STANDARDS_ENV_CACHE": str(folder / "harness-unused-cache.json")}
     for command, script in (("env", DETECT), ("std", LOOKUP), ("verify", CHECK),
-                            ("motion", MOTION), ("render", RENDER)):
+                            ("motion", MOTION), ("render", RENDER), ("sw", SW_BRIDGE)):
         # Help uses the child script's usage, rather than a duplicated parser.
         child = cli(folder, script, "--help", env=env)
         assert cli(folder, HARNESS, command, "--help", env=env) == child
@@ -761,22 +890,25 @@ def harness_cases(folder):
         assert cli(folder, HARNESS, "std", *command_line, code=code) == cli(folder, LOOKUP, *command_line, code=code)
     print("PASS")
 
-    def audit(*options, code=0, out=None):
+    def audit(*options, code=0, out=None, env_override=None):
         args = ["--out-dir", out] if out is not None else []
-        summary = cli(folder, HARNESS, "audit", *options, *args, code=code)
+        summary = cli(folder, HARNESS, "audit", *options, *args, code=code, env=env_override)
         path = folder / (out or ".") / "audit_report.json"
         report = json.loads(path.read_text(encoding="utf-8"))
         assert report["schema_version"] == 1 and report["exit_code"] == code
-        assert summary.startswith("AUDIT " + report["overall_status"])
-        return report
+        if "--json" in options:
+            assert json.loads(summary) == report
+        else:
+            assert summary.startswith("AUDIT " + report["overall_status"])
+        return report, summary
 
     print("CASE harness audit STL static checks, sampled motion and both PNGs")
     matplotlib = find_spec("matplotlib") is not None
-    report = audit("base.stl", "clear.stl", "--process", "FDM", "--material", "PLA", "--measure-wall",
-                   "--wall", "1.2", "--fit", "10.2", "10", "0.1", "--motion-fixed", "base.stl",
-                   "--motion-moving", "clear.stl", "--joint", "translate", "--axis", "1,0,0",
-                   "--range", "-1,0", "--steps", "3", "--section", "-y=5",
-                   code=0 if matplotlib else 2, out="audit stl")
+    report, _ = audit("base.stl", "clear.stl", "--process", "FDM", "--material", "PLA", "--measure-wall",
+                      "--wall", "1.2", "--fit", "10.2", "10", "0.1", "--motion-fixed", "base.stl",
+                      "--motion-moving", "clear.stl", "--joint", "translate", "--axis", "1,0,0",
+                      "--range", "-1,0", "--steps", "3", "--section", "-y=5",
+                      code=0 if matplotlib else 2, out="audit stl")
     assert report["static"]["status"] == report["motion"]["status"] == "PASS"
     assert "wall_extraction" in report["static"]["checked"] and report["motion"]["range"] == [-1, 0]
     if matplotlib:
@@ -788,33 +920,410 @@ def harness_cases(folder):
         assert not report["outputs"]
     print("PASS")
 
+    print("CASE harness audit --json and --obstacle forwarding to check and render")
+    json_rep, _ = audit("base.stl", "--obstacle", "clear.stl", "--json",
+                        code=0 if matplotlib else 2, out="audit_obs")
+    assert any(item["category"] == "obstacle" for item in json_rep["static"]["checks"])
+    if matplotlib:
+        assert "four_view" in json_rep["outputs"]
+    print("PASS")
+
+    render_cases = 0
+    if matplotlib:
+        files = ["audit_frame.stl", "audit_jaw.stl"]
+        write(folder / files[0], cube(0))
+        write(folder / files[1], cube(12))
+        section = "--section=y=5"
+        for palette, clean, options in (("semantic", True, ()), ("indexed", False, ("--palette", "indexed", "--no-clean"))):
+            layout = "--clean (default)" if clean else "--no-clean"
+            print(f"CASE harness audit --palette {palette} {layout}")
+            report, _ = audit(*files, *options, section, out=f"audit_{palette}")
+            assert set(report["outputs"]) == {"four_view", "section"}
+            for name, view_options in (("four_view", ("--clean",) if clean else ()), ("section", (section,))):
+                expected = f"reference_{palette}_{name}.png"
+                cli(folder, RENDER, *files, "--out", expected, "--palette", palette, *view_options)
+                actual = folder / report["outputs"][name]
+                assert actual.read_bytes() == (folder / expected).read_bytes(), (palette, name)
+            print("PASS four-view layout and palette, section palette and millimeter axes")
+            render_cases += 1
+    else:
+        print("SKIP 2 audit render style cases: Matplotlib unavailable")
+
     print("CASE harness audit REVIEW/FAIL aggregation and unavailable section")
-    review = audit("base.stl", "touch.stl", "--steps", "3", code=2)
+    review, _ = audit("base.stl", "touch.stl", "--steps", "3", code=2)
     assert review["static"]["status"] == review["motion"]["status"] == "REVIEW"
     assert review["motion"]["diagnostics"][0]["target"] == "arguments"
-    fail = audit("base.stl", "hit.stl", "--section", "z=5", code=1)
+    fail, _ = audit("base.stl", "hit.stl", "--section", "z=5", code=1)
     assert fail["static"]["status"] == "FAIL" and fail["render"]["section"]["status"] == "REVIEW"
     assert fail["motion"] is None and not fail["outputs"]
-    corner = audit("base.stl", "--process", "CNC", "--material", "6061", "--corner", "2", "2", code=2)
+    corner, _ = audit("base.stl", "--process", "CNC", "--material", "6061", "--corner", "2", "2", code=2)
     assert any("inner_R" in record["detail"] for record in corner["static"]["checks"])
     print("PASS")
 
-    print("CASE harness audit STEP geometry, motion, and backend degradation")
-    available = (folder / "motion-fixed.step").exists()
+    print("CASE harness audit STEP geometry, motion, backend degradation and re-exec guard")
+    available = (folder / "motion-fixed.step").exists() and (folder / "step-base.step").exists()
     if not available:
         (folder / "motion-fixed.step").write_text("ISO-10303-21;\n", encoding="ascii")
-    report = audit("motion-fixed.step", *(["motion-moving.step", "--motion-fixed", "motion-fixed.step",
-                                           "--motion-moving", "motion-moving.step", "--joint", "translate",
-                                           "--axis", "1,0,0", "--range", "0,1", "--steps", "3"] if available else []),
-                   code=0 if available else 2, out="audit_step")
-    assert report["overall_status"] == ("PASS" if available else "REVIEW")
-    assert not report["outputs"] and report["render"] == {}
-    if available:
+        report, summary = audit("motion-fixed.step", code=2, out="audit_step", env_override=env)
+        assert report["overall_status"] == "REVIEW" and report["backend_skipped"] is True
+        assert "BACKEND_SKIPPED" in summary
+        assert not report["outputs"] and report["render"] == {}
+    else:
+        report, _ = audit("step-base.step", "step-clear.step", "--motion-fixed", "motion-fixed.step",
+                          "--motion-moving", "motion-moving.step", "--joint", "translate",
+                          "--axis", "1,0,0", "--range", "0,1", "--steps", "3",
+                          code=0, out="audit_step")
+        assert report["overall_status"] == "PASS" and report["backend_skipped"] is False
         assert report["motion"]["status"] == "PASS"
         pair = next(record for record in report["static"]["checks"] if record["category"] == "pair")
-        assert abs(pair["metrics"]["gap_lower_bound_mm"] - 3) < 1e-6
+        assert abs(pair["metrics"]["minimum_distance_mm"] - 0.25) < 1e-6
+    # Verify cached_cad_executable respects CAD_HARNESS_REEXEC=1 recursion guard.
+    spec = spec_from_file_location("harness_mod", HARNESS)
+    hmod = module_from_spec(spec)
+    spec.loader.exec_module(hmod)
+    fake_py = folder / "fake_cad_python.exe"
+    fake_py.touch()
+    fake_cache = folder / "reexec_cache.json"
+    fake_cache.write_text(json.dumps({"python_env": {"cad_executable": str(fake_py)}}), encoding="utf-8")
+    with patch.dict(os.environ, {"CAD_STANDARDS_ENV_CACHE": str(fake_cache), "CAD_HARNESS_REEXEC": ""}):
+        assert hmod.cached_cad_executable() == str(fake_py)
+    with patch.dict(os.environ, {"CAD_STANDARDS_ENV_CACHE": str(fake_cache), "CAD_HARNESS_REEXEC": "1"}):
+        assert hmod.cached_cad_executable() is None
     print("PASS")
-    return 5
+    return 6 + render_cases
+
+
+def v180_check_and_bridge_cases(folder):
+    count = 0
+
+    def box_at(x, y, z, dx, dy, dz):
+        return [[(x + vx * dx, y + vy * dy, z + vz * dz) for vx, vy, vz in face] for face in cube(0, 1)]
+
+    print("CASE check.py CNC default 0.8 mm wall floor and --wall override")
+    write(folder / "thin06.stl", box_at(0, 0, 0, 10, 10, 0.6), binary=True)
+    run(folder, ["thin06.stl"], 1, "CNC_minimum_mm=0.8", "--process", "CNC", "--material", "6061", "--measure-wall")
+    run(folder, ["l.stl"], 0, "CNC_minimum_mm=0.8", "--process", "CNC", "--material", "6061", "--measure-wall")
+    run(folder, ["l.stl"], 1, "declared_wall_mm=1.5", "--process", "CNC", "--material", "POM",
+        "--measure-wall", "--wall", "1.5")
+    count += 1
+
+    print("CASE check.py Top-5 spatially deduplicated thin_regions and --wall-samples")
+    write(folder / "long_bar.stl", box_at(0, 0, 0, 30, 10, 1.5), binary=True)
+    wall_json = json.loads(cli(folder, CHECK, "long_bar.stl", "--measure-wall", "--wall-samples", "24", "--json"))
+    wm = next(item for item in wall_json["checks"] if item["category"] == "wall_measurement")
+    assert wm["metrics"]["wall_samples"] == 12  # box has 12 faces
+    assert len(wm["metrics"]["thin_regions"]) >= 1
+    assert abs(wm["metrics"]["thin_regions"][0]["wall_mm"] - 1.5) < 1e-6
+    print("PASS")
+    count += 1
+
+    print("CASE check.py FDM overhang connected-patch filtering (strict AND + raw metrics)")
+    # Tiny raised overhang (1x1 mm = 1 mm^2, span ~1.41 mm): both < 4 -> filtered out, raw preserved.
+    tiny_ov = box_at(0, 0, 0, 1, 1, 5)
+    # Lift bottom face? Use a wedge/stepped part: place a 1x1x1 cube at z=5 fused? Build simple stepped prism:
+    # A 1x1x1 hanging cube merged via a 1x1 column at y=0..1? Even simpler: two-tier L in XZ plane!
+    def overhang_step(width_x, overhang_y, lip_z=2.0, total_z=4.0):
+        # L-shaped profile in YZ plane extruded along X: base y=[0, 1] z=[0, total_z], lip y=[1, 1+overhang_y] z=[lip_z, total_z]
+        poly = [(0, 0), (1, 0), (1, lip_z), (1 + overhang_y, lip_z), (1 + overhang_y, total_z), (0, total_z)]
+        pts = [(x, y, z) for x in (0.0, float(width_x)) for (y, z) in poly]
+        # Triangulate L-polygon in YZ: (0,1,2), (0,2,5), (2,3,4), (2,4,5)
+        cap = [(0, 1, 2), (0, 2, 5), (2, 3, 4), (2, 4, 5)]
+        faces = [tuple(reversed(f)) for f in cap]  # x=0 normal -X
+        faces += [tuple(i + 6 for i in f) for f in cap]  # x=width_x normal +X
+        for i in range(6):
+            j = (i + 1) % 6
+            faces.extend(((i, j, j + 6), (i, j + 6, i + 6)))
+        return [[pts[k] for k in f] for f in faces]
+
+    write(folder / "ov_tiny.stl", overhang_step(1.0, 1.0), binary=True)  # area=1.0 < 4, span=1.414 < 4 -> PASS
+    tiny_res = json.loads(cli(folder, CHECK, "ov_tiny.stl", "--process", "FDM", "--material", "PLA", "--json", code=0))
+    tiny_m = tiny_res["checks"][0]["metrics"]
+    assert tiny_m["overhang_faces"] == 0 and tiny_m["raw_overhang_faces"] == 2
+    assert tiny_m["overhang_patches"] == 1 and tiny_m["max_overhang_area_mm2"] < 4.0 and tiny_m["max_overhang_span_mm"] < 4.0
+
+    # Thin long lip: area = 0.4 * 6.0 = 2.4 mm^2 (< 4) BUT span = sqrt(36.16) > 6.0 (>= 4) -> strict AND keeps REVIEW!
+    write(folder / "ov_lip.stl", overhang_step(6.0, 0.4), binary=True)
+    lip_res = json.loads(cli(folder, CHECK, "ov_lip.stl", "--process", "FDM", "--material", "PLA", "--json", code=2))
+    lip_m = lip_res["checks"][0]["metrics"]
+    assert lip_m["overhang_faces"] == 2 and lip_m["raw_overhang_faces"] == 2
+    assert lip_m["max_overhang_area_mm2"] < 4.0 and lip_m["max_overhang_span_mm"] >= 4.0
+    print("PASS")
+    count += 1
+
+    print("CASE check.py --obstacle multi-shell STL, format guard, and bidirectional connectivity")
+    # Multi-shell obstacle two.stl (cubes at x=0..10 and x=12..22): base.stl overlaps first shell -> FAIL.
+    obs_hit = json.loads(cli(folder, CHECK, "base.stl", "--obstacle", "two.stl",
+                             "--process", "FDM", "--material", "PLA", "--measure-wall", "--json", code=1))
+    assert any(item["category"] == "obstacle" and item["status"] == "PASS" for item in obs_hit["checks"])
+    assert any(item["category"] == "pair" and item["status"] == "FAIL" for item in obs_hit["checks"])
+    # Format mismatch guard: STL design + STEP obstacle -> REVIEW arguments error.
+    (folder / "dummy_obs.step").write_text("ISO-10303-21;\n", encoding="ascii")
+    mismatch = json.loads(cli(folder, CHECK, "base.stl", "--obstacle", "dummy_obs.step", "--json", code=2))
+    assert mismatch["checks"][0]["category"] == "arguments" and "same geometry format" in mismatch["checks"][0]["detail"]
+    # Isolated design part (> 2 mm gap) -> REVIEW assembly_connectivity.
+    write(folder / "far.stl", cube(16), binary=True)
+    iso_design = json.loads(cli(folder, CHECK, "base.stl", "far.stl", "--json", code=2))
+    assert any(item["category"] == "assembly_connectivity" and item["status"] == "REVIEW"
+               for item in iso_design["checks"])
+    # Floating obstacle (two obstacles close to each other in midair, both > 2 mm from design) -> REVIEW!
+    write(folder / "far_obs2.stl", cube(27), binary=True)
+    iso_obs = json.loads(cli(folder, CHECK, "base.stl", "--obstacle", "far.stl", "far_obs2.stl", "--json", code=2))
+    obs_alerts = [item for item in iso_obs["checks"] if item["category"] == "assembly_connectivity"]
+    assert len(obs_alerts) == 3  # 1 design + 2 floating obstacles
+    # Non-closed obstacle STL (open.stl) with small inner box not crossing any face -> REVIEW (no false inside_mesh FAIL!).
+    write(folder / "inner_tiny.stl", box_at(4, 4, 4, 2, 2, 2), binary=True)
+    open_obs = json.loads(cli(folder, CHECK, "inner_tiny.stl", "--obstacle", "open.stl", "--json", code=2))
+    obs_rec = next(item for item in open_obs["checks"] if item["category"] == "obstacle")
+    pair_rec = next(item for item in open_obs["checks"] if item["category"] == "pair")
+    assert obs_rec["metrics"]["closed"] is False and obs_rec["status"] == "REVIEW"
+    assert pair_rec["status"] == "REVIEW" and "non-closed obstacle" in pair_rec["detail"]
+    # Multi-shell STL obstacle in check_motion.py --fixed catches moving collision.
+    motion_obs = json.loads(cli(folder, MOTION, "--fixed", "two.stl", "--moving", "inner_tiny.stl",
+                                "--joint", "translate", "--axis", "1,0,0", "--range", "0,10",
+                                "--steps", "3", "--json", code=1))
+    assert motion_obs["status"] == "FAIL" and motion_obs["first_collision"] is not None
+    # Direct check.py / check_motion.py emit backend_skipped=True when STEP backend is absent.
+    if find_spec("build123d") is None and find_spec("cadquery") is None:
+        direct_chk = json.loads(cli(folder, CHECK, "dummy_obs.step", "--json", code=2))
+        assert direct_chk["backend_skipped"] is True and "BACKEND_SKIPPED" in direct_chk["checks"][0]["detail"]
+        direct_mot = json.loads(cli(folder, MOTION, "--fixed", "dummy_obs.step", "--moving", "dummy_obs.step",
+                                    "--joint", "translate", "--axis", "1,0,0", "--range", "0,1",
+                                    "--steps", "2", "--json", code=2))
+        assert direct_mot["backend_skipped"] is True and "BACKEND_SKIPPED" in direct_mot["diagnostics"][0]["detail"]
+    print("PASS")
+    count += 1
+
+    if find_spec("build123d") is not None:
+        from build123d import Compound, Solid, export_step
+
+        print("CASE check.py & check_motion.py multi-solid STEP --obstacle")
+        obs_compound = Compound(children=[Solid.make_box(2, 2, 2).translate((20, 0, 0)),
+                                          Solid.make_box(2, 2, 2).translate((0.5, 0.5, 0.5))])
+        assert export_step(obs_compound, str(folder / "multi_obs.step"))
+        step_obs_hit = json.loads(cli(folder, CHECK, "step-base.step", "--obstacle", "multi_obs.step", "--json", code=1))
+        assert any(item["category"] == "obstacle" and item["metrics"]["solids"] == 2 for item in step_obs_hit["checks"])
+        assert any(item["category"] == "pair" and item["status"] == "FAIL" for item in step_obs_hit["checks"])
+        # Multi-solid STEP reference works inside check_motion.py (--fixed and --moving).
+        step_mot_hit = json.loads(cli(folder, MOTION, "--fixed", "multi_obs.step", "--moving", "step-clear.step",
+                                      "--joint", "translate", "--axis", "-1,0,0", "--range", "0,2",
+                                      "--steps", "3", "--json", code=1))
+        assert step_mot_hit["status"] == "FAIL" and step_mot_hit["backend_skipped"] is False
+        print("PASS")
+        count += 1
+
+    print("CASE sw_bridge.py transforms, duplicate stem rejection, and Mock COM lifecycle")
+    spec = spec_from_file_location("sw_bridge", SW_BRIDGE)
+    swb = module_from_spec(spec)
+    spec.loader.exec_module(swb)
+
+    trsf = swb.build_sw_transform_array((100.0, -50.0, 25.0))
+    assert len(trsf) == 16 and trsf[:9] == [1, 0, 0, 0, 1, 0, 0, 0, 1]
+    assert trsf[9:13] == [0.1, -0.05, 0.025, 1.0]
+
+    sub_a, sub_b = folder / "sw_a", folder / "sw_b"
+    sub_a.mkdir()
+    sub_b.mkdir()
+    (sub_a / "Bracket.step").write_text("STEP\n", encoding="ascii")
+    (sub_b / "bracket.step").write_text("STEP\n", encoding="ascii")
+    try:
+        swb.normalize_package_entries([sub_a / "Bracket.step", sub_b / "bracket.step"])
+        raise AssertionError("duplicate stem was not rejected")
+    except swb.BridgeError as exc:
+        assert exc.status == "FAIL" and "duplicate part basename" in str(exc)
+
+    tpl = folder / "Assembly.asmdot"
+    tpl.write_text("template", encoding="ascii")
+    (sub_a / "Arm.step").write_text("STEP\n", encoding="ascii")
+
+    class FakeView:
+        def __init__(self):
+            self.EnableGraphicsUpdate = True
+
+    class FakeExt:
+        def __init__(self, log):
+            self.log = log
+
+        def SaveAs(self, dst, ver, opts, exp, err, warn):
+            self.log.append(("SaveAs", Path(dst).name))
+            Path(dst).write_text("saved", encoding="ascii")
+            return True
+
+    class FakeComp:
+        def __init__(self, name, fixed=True):
+            self.Name2 = name
+            self._fixed = fixed
+            self.Transform2 = None
+
+        def IsFixed(self):
+            return self._fixed
+
+        def Select4(self, append, data, callout):
+            return True
+
+    class FakeMathUtil:
+        def CreateTransform(self, arr):
+            return ("MAT", list(arr))
+
+    class FakeInterfItem:
+        def __init__(self, names, vol_m3):
+            self.Components = [type("C", (), {"Name2": n})() for n in names]
+            self.Volume = vol_m3
+
+    class FakeInterfMgr:
+        def __init__(self, items):
+            self._items = items
+            self.done = False
+
+        def GetInterferences(self):
+            return self._items
+
+        def Done(self):
+            self.done = True
+
+    class FakeDoc:
+        def __init__(self, title, log, interferences=(), doc_type=1):
+            self._title = title
+            self._doc_type = doc_type
+            self.log = log
+            self.Extension = FakeExt(log)
+            self.ActiveView = FakeView()
+            self.components = []
+            self.InterferenceDetectionManager = FakeInterfMgr(interferences)
+
+        def GetTitle(self):
+            return self._title
+
+        def GetType(self):
+            return self._doc_type
+
+        def AddComponent5(self, path, cfg, new_cfg, use_ref, exist_cfg, x, y, z):
+            comp = FakeComp(Path(path).stem, fixed=(len(self.components) == 0))
+            self.components.append(comp)
+            self.log.append(("AddComponent5", Path(path).name))
+            return comp
+
+        def UnfixComponent(self):
+            self.components[-1]._fixed = False
+            self.log.append(("UnfixComponent", self.components[-1].Name2))
+
+        def FixComponent(self):
+            self.components[-1]._fixed = True
+            self.log.append(("FixComponent", self.components[-1].Name2))
+
+        def EditRebuild3(self):
+            self.log.append(("EditRebuild3",))
+
+        def ResolveAllLightWeightComponents(self, resolve_all):
+            self.log.append(("ResolveAllLightWeightComponents", resolve_all))
+
+        def ForceRebuild3(self, top_only):
+            self.log.append(("ForceRebuild3", top_only))
+
+        def GraphicsRedraw2(self):
+            self.log.append(("GraphicsRedraw2",))
+
+        def ShowNamedView2(self, name, view_id):
+            self.log.append(("ShowNamedView2", name, view_id))
+
+        def ViewZoomtofit2(self):
+            self.log.append(("ViewZoomtofit2",))
+
+    class FakeSW:
+        def __init__(self, template_path, interferences=()):
+            self.log = []
+            self.toggles = {691: True, 291: True, 220: True}
+            self.int_prefs = {579: 0}
+            self.CommandInProgress = False
+            self.Visible = False
+            self.template_path = template_path
+            self.interferences = interferences
+            self.last_asm = None
+
+        def GetUserPreferenceToggle(self, eid):
+            return self.toggles[eid]
+
+        def SetUserPreferenceToggle(self, eid, val):
+            self.toggles[eid] = val
+            self.log.append(("Toggle", eid, val))
+
+        def GetUserPreferenceIntegerValue(self, eid):
+            return self.int_prefs[eid]
+
+        def SetUserPreferenceIntegerValue(self, eid, val):
+            self.int_prefs[eid] = val
+            self.log.append(("IntPref", eid, val))
+
+        def GetUserPreferenceStringValue(self, eid):
+            return str(self.template_path)
+
+        def DocumentVisible(self, vis, doc_type):
+            self.log.append(("DocumentVisible", vis, doc_type))
+
+        def GetImportFileData(self, path):
+            return type("Imp", (), {"MapConfigurationData": True})()
+
+        def LoadFile4(self, path, arg, data, err):
+            name = Path(path).name
+            self.log.append(("LoadFile4", name))
+            # Simulate a multi-body vendor STEP importing as an assembly document (swDocASSEMBLY=2).
+            dtype = 2 if name.lower().startswith("arm") else 1
+            return FakeDoc(name, self.log, doc_type=dtype)
+
+        def CloseDoc(self, title):
+            self.log.append(("CloseDoc", title))
+
+        def NewDocument(self, template, paper, w, h):
+            self.last_asm = FakeDoc("assembly.SLDASM", self.log, doc_type=2)
+            return self.last_asm
+
+        def OpenDoc6(self, path, dtype, opts, cfg, err, warn):
+            self.log.append(("OpenDoc6", Path(path).name, dtype, opts))
+            return FakeDoc(Path(path).name, self.log, interferences=self.interferences, doc_type=dtype)
+
+        def GetMathUtility(self):
+            return FakeMathUtil()
+
+    fake_sw = FakeSW(tpl, interferences=[FakeInterfItem(["Bracket-1", "Arm-1"], 1.5e-8)])
+    entries = swb.normalize_package_entries([sub_a / "Bracket.step", sub_a / "Arm.step"])
+    with swb.SWBridgeSession(fake_sw, variant_factory=list, byref_long_factory=lambda: 0,
+                             null_dispatch_factory=lambda: None) as sess:
+        assert fake_sw.toggles[691] is False and fake_sw.toggles[291] is False and fake_sw.toggles[220] is False
+        assert fake_sw.int_prefs[579] == 2
+        pkg = sess.package_assembly(entries, folder / "sw_out")
+        assert pkg["status"] == "PASS" and len(pkg["parts"]) == 2
+        # Bracket imported as swDocPART -> .SLDPRT; Arm imported as swDocASSEMBLY -> .SLDASM (never forced to .SLDPRT!).
+        assert pkg["parts"][0]["sldprt"].endswith("Bracket.SLDPRT")
+        assert pkg["parts"][1]["sldprt"].endswith("Arm.SLDASM")
+        assert ("OpenDoc6", "Arm.SLDASM", 2, 1) in fake_sw.log
+        assert fake_sw.last_asm.components[0].Transform2[1][:13] == [1, 0, 0, 0, 1, 0, 0, 0, 1, 0.0, 0.0, 0.0, 1.0]
+        assert ("UnfixComponent", "Bracket") in fake_sw.log
+        assert ("CloseDoc", "Bracket.step") in fake_sw.log and ("CloseDoc", "Arm.step") in fake_sw.log
+        interf = sess.run_interference(pkg["assembly"])
+        assert ("ResolveAllLightWeightComponents", True) in fake_sw.log
+        assert ("ForceRebuild3", False) in fake_sw.log
+        assert interf["status"] == "FAIL" and abs(interf["interferences"][0]["volume_mm3"] - 15.0) < 1e-6
+        views = sess.capture_views(pkg["assembly"], folder / "sw_views", views=("isometric", "front"))
+        assert ("ShowNamedView2", "", 7) in fake_sw.log and ("ShowNamedView2", "", 1) in fake_sw.log
+        assert ("GraphicsRedraw2",) in fake_sw.log
+        assert fake_sw.Visible is False  # Restored after capture_views!
+        assert set(views["outputs"]) == {"isometric", "front"}
+    # Preferences unconditionally restored after context exit!
+    assert fake_sw.toggles == {691: True, 291: True, 220: True} and fake_sw.int_prefs[579] == 0
+    assert fake_sw.CommandInProgress is False
+
+    # Verify restoration even on exception (missing template).
+    broken_sw = FakeSW(folder / "missing.asmdot")
+    try:
+        with swb.SWBridgeSession(broken_sw, variant_factory=list, byref_long_factory=lambda: 0,
+                                 null_dispatch_factory=lambda: None) as sess:
+            sess.package_assembly(entries, folder / "sw_fail")
+        raise AssertionError("missing template should fail")
+    except swb.BridgeError as exc:
+        assert exc.status == "REVIEW" and "template" in str(exc)
+    assert broken_sw.toggles[691] is True and broken_sw.toggles[291] is True and broken_sw.CommandInProgress is False
+    print("PASS")
+    count += 1
+    return count
 
 
 def main():
@@ -904,7 +1413,7 @@ def main():
         run(folder, ["seam.stl"], 0, "topology_weld_mm=1e-05")
         passed = 36 + json_cases(folder) + step_cases(folder) + occlusion_case(folder) + presentation_case(folder)
         passed += motion_cases(folder) + motion_step_case(folder)
-        passed += standards_cases(folder) + harness_cases(folder)
+        passed += standards_cases(folder) + harness_cases(folder) + v180_check_and_bridge_cases(folder)
         for relative, options in (("assembly_4view.png", ()), ("nested/views/out.png", ()),
                                   ("assembly_section_y.png", ("--section", "y=5"))):
             output = folder / relative

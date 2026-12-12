@@ -81,9 +81,28 @@ openscad -o part_b.stl -D part=1 export_parts.scad
 
 ## SolidWorks
 
-Use a licensed SolidWorks session with VBA or COM. Build each part in the metric document template, rebuild, resolve any lightweight components and activate the document being exported. For a displaced assembly occurrence, first create a temporary single-part export document with the occurrence transform baked into the solid, or configure the named output coordinate system on each occurrence to express the same assembly datum. Check the actual exported position. Set the STL unit preference to millimetres and disable automatic translation into the positive octant. SolidWorks API feature dimensions and transforms can use metres internally, so convert API inputs separately from the export settings. [SaveAs API](https://help.solidworks.com/2022/english/api/sldworksapi/solidworks.interop.sldworks`solidworks.interop.sldworks.imodeldocextension`saveas.html) · [STL preferences](https://help.solidworks.com/2013/English/Api/swconst/FileSaveAsSTLOptions.htm)
+Separate the **QA exchange layer** (per-part `.step`/`.stl` for `harness.py audit`) from the **user-facing native deliverable layer** (`.SLDPRT` + `.SLDASM`). Never hand a SolidWorks user a giant multi-part assembly `.step` to open directly—SolidWorks 3D Interconnect and real-time STEP healing spike CPU/RAM and leave external links.
 
-This VBA helper exports one prepared, active document per occurrence. Supply a writable destination resolved by the caller. Check the boolean and error code and inspect the warnings before accepting the output. If COM changes shared export preferences, restore the previous preferences after export.
+### Recommended track: Per-part Python modeling + `sw_bridge.py` native packaging
+
+Run `harness.py sw package` (Windows + licensed SolidWorks + `pywin32` in the launcher Python) after `harness.py audit` passes:
+
+```sh
+python "<skill_root>/scripts/harness.py" sw package 01_base.step 02_arm.step servo_mg996r.step --out-dir out/sw --assembly desktop_arm.SLDASM --json
+python "<skill_root>/scripts/harness.py" sw interference out/sw/desktop_arm.SLDASM --json
+python "<skill_root>/scripts/harness.py" sw views out/sw/desktop_arm.SLDASM --out-dir out/sw/views --json
+```
+
+Critical SolidWorks COM rules enforced by `scripts/sw_bridge.py` (and required in any custom `pywin32` script):
+
+1. **Per-part conversion + immediate `CloseDoc`**: Convert each single-part `.step` silently via `LoadFile4` (hiding both `swDocPART` and `swDocASSEMBLY`, checking `doc.GetType()` so an assembly-typed multi-body STEP saves as `.SLDASM` instead of force-saving `.SLDPRT`) and immediately call `CloseDoc` before converting the next file so memory stays flat. Validate unique case-insensitive stems first because SolidWorks silently reuses same-name parts already open in memory.
+2. **Temporarily disable `3D Interconnect` and restore in `try...finally`**: Disable `swMultiCAD_Enable3DInterconnect`, `swImportAutoRunImportDiagnostics`, and `swImportMultBodyAsPartData` (and map neutral assembly structure to multibody part) before `LoadFile4` so `.SLDPRT` files own native imported geometry instead of breaking when `.step` files move. Always restore all toggled/integer preferences, `CommandInProgress`, `DocumentVisible`, `Visible`, and `ActiveView.EnableGraphicsUpdate` inside `try...finally`.
+3. **Never rely on `AddComponent5(..., 0, 0, 0)` for shared-coordinate alignment**: `AddComponent5` places the part's **bounding-box center** at `(X, Y, Z)` and auto-fixes the first inserted component. After insertion, check `comp.IsFixed()` → `UnfixComponent()` if needed → assign `comp.Transform2 = math_util.CreateTransform(VARIANT(VT_ARRAY | VT_R8, array16))` with column-major rotation and **meters** (`mm / 1000.0`) → `FixComponent()`. Under late-bound `pywin32`, call `_FlagAsMethod("CreateTransform")` before calling `CreateTransform` and pass `VARIANT(VT_DISPATCH, None)` (not bare `None`) to `SaveAs`/`Select4` dispatch parameters.
+4. **Dynamic template lookup, lightweight resolution, and visible locale-independent views**: Query `GetUserPreferenceStringValue(swDefaultTemplateAssembly)` instead of hardcoding `.asmdot` paths; call `ResolveAllLightWeightComponents(True)` + `ForceRebuild3(False)` before `InterferenceDetectionManager`; and ensure `sw.Visible = True`, `EnableGraphicsUpdate = True`, and `GraphicsRedraw2()` when capturing views with `ShowNamedView2("", swStandardViews_e)` (e.g., `swIsometricView = 7`).
+
+### Direct native feature-tree track (when editable SolidWorks sketches are explicitly requested)
+
+When the user specifically asks for an editable SolidWorks feature tree, drive SolidWorks via `pywin32` COM or VBA using metric templates, convert API feature coordinates to metres (`mm / 1000.0`), and export per-part `.step`/`.stl` in shared assembly coordinates for `harness.py audit`. Always restore any modified export preferences. [SaveAs API](https://help.solidworks.com/2022/english/api/sldworksapi/solidworks.interop.sldworks`solidworks.interop.sldworks.imodeldocextension`saveas.html) · [STL preferences](https://help.solidworks.com/2013/English/Api/swconst/FileSaveAsSTLOptions.htm)
 
 ```vb
 Private Sub ExportActivePart(ByVal doc As SldWorks.ModelDoc2, ByVal outputFile As String)
@@ -97,8 +116,6 @@ Private Sub ExportActivePart(ByVal doc As SldWorks.ModelDoc2, ByVal outputFile A
     If warnings <> 0 Then Debug.Print outputFile & " warnings=" & warnings
 End Sub
 ```
-
-Call the helper for the same document with destinations ending in `part_a.step` and `part_a.stl`, with the selected STEP protocol and STL tessellation configured in the session.
 
 ## Siemens NX / UG
 

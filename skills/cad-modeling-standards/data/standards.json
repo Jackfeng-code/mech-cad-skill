@@ -254,6 +254,18 @@
         "pitch_basis": "Treedix MG996R-compatible drawing, prototype reference only. The TowerPro configuration table gives the 54 mm total ear span. The Treedix drawing gives 54.5 mm and AranaCorp lists a 48 x 10 mm pattern for an MG996R."
       },
       "output": {"type": "splined horn", "spline_teeth": 25, "basis": "Common Futaba-compatible reference. Match the supplied horn to the actual unit."},
+      "axial_chain_mm": {
+        "flange_thickness": 2.5,
+        "flange_bottom_to_case_bottom": 26.8,
+        "flange_top_to_case_top": 7.7,
+        "case_top_to_output_tip": 5.9,
+        "flange_top_to_output_tip": 13.6,
+        "shaft_offset_from_near_end": 10.0,
+        "shaft_offset_from_body_center": 10.35,
+        "shaft_diameter": 5.9,
+        "basis": "TowerPro/Treedix MG996R outline closure: 26.8 + 2.5 + 7.7 = 37.0 mm case top (matches drawing_case_length_width_height_mm[2]), plus 5.9 mm spline boss/tip = 42.9 mm total (matches envelope_mm.height). Verify on physical unit before locking mount thickness."
+      },
+      "cable_exit": "Short end opposite output shaft, near case bottom (reserve >= 4 mm bend relief).",
       "fit_clearance_fdm_mm": {"coupon_cavity_per_side": [0.15, 0.25], "coupon_clearance_hole_diameter_addition": [0.10, 0.30]},
       "verify_note": "Confirm case and ears, hole centers, grommets, output and cable exit on the actual batch or compatible unit. Coupon allowances follow the skill FDM guidance and apply to a removable cavity and already sized clearance holes.",
       "sources": [
@@ -279,6 +291,18 @@
         "pitch_basis": "Dzinotech listing for the 22.2 x 11.8 x 31 mm variant. The TowerPro analog drawing shows the two slots and overall ear span. AranaCorp lists 27.2 mm for its SG90 reference."
       },
       "output": {"type": "splined horn", "spline_teeth": 21, "basis": "Dzinotech variant reference. Use the supplied horn and check the actual spline."},
+      "axial_chain_mm": {
+        "flange_thickness": 2.5,
+        "flange_bottom_to_case_bottom": 15.9,
+        "flange_top_to_case_top": 8.5,
+        "case_top_to_output_tip": 3.1,
+        "flange_top_to_output_tip": 11.6,
+        "shaft_offset_from_near_end": 6.0,
+        "shaft_offset_from_body_center": 5.4,
+        "shaft_diameter": 4.8,
+        "basis": "TowerPro SG90 analog outline closure: 15.9 + 2.5 + 8.5 = 26.9 mm case top (matches drawing_case_length_width_height_mm[2]), plus 3.1 mm spline tip = 30.0 mm total (matches drawing_height_to_output_tip_mm). Clones vary up to +-1 mm; verify on physical batch."
+      },
+      "cable_exit": "Short end opposite output shaft, near case bottom (reserve >= 3 mm bend relief).",
       "fit_clearance_fdm_mm": {"coupon_cavity_per_side": [0.15, 0.25], "coupon_clearance_hole_diameter_addition": [0.10, 0.30]},
       "verify_note": "Measure the case and ear centers on the actual batch or compatible unit. TowerPro lists 23 x 12.2 x 29 mm in the summary and publishes a separate outline drawing. Check horn engagement and cable exit. Apply the coupon allowances to the measured cavity and already sized clearance holes.",
       "sources": [
@@ -302,6 +326,18 @@
         "pitch_basis": "AranaCorp interface reference. The TowerPro outline dimensions list the ear span but give no numerical hole pitch."
       },
       "output": {"type": "splined horn", "spline_teeth": 20, "basis": "ServoDatabase TowerPro reference. TinyTronics lists a 21T TianKongRC compatible model."},
+      "axial_chain_mm": {
+        "flange_thickness": 2.5,
+        "flange_bottom_to_case_bottom": 17.5,
+        "flange_top_to_case_top": 8.5,
+        "case_top_to_output_tip": 3.5,
+        "flange_top_to_output_tip": 12.0,
+        "shaft_offset_from_near_end": 6.0,
+        "shaft_offset_from_body_center": 5.4,
+        "shaft_diameter": 4.8,
+        "basis": "TowerPro MG90S outline closure: 17.5 + 2.5 + 8.5 = 28.5 mm case top (matches envelope_mm.height), plus 3.5 mm output spline projection = 32.0 mm to spline tip. Verify ear height and spline projection on actual unit."
+      },
+      "cable_exit": "Short end opposite output shaft, near case bottom (reserve >= 3 mm bend relief).",
       "fit_clearance_fdm_mm": {"coupon_cavity_per_side": [0.15, 0.25], "coupon_clearance_hole_diameter_addition": [0.10, 0.30]},
       "verify_note": "Check the supplied horn and its retaining screw, case width, ear centers and cable exit on the actual batch or compatible unit. Apply the coupon allowances to the measured cavity and already sized clearance holes.",
       "sources": [
@@ -339,6 +375,18 @@
         "support_pivot_diameter_mm": 6.0,
         "support_horn_bore_mm": 6.05
       },
+      "axial_chain_mm": {
+        "case_height_along_axis": 35.0,
+        "axis_stack_total": 36.5,
+        "combined_axial_projection_beyond_case": 1.5,
+        "horn_seat_stack_with_supplied_horns": null,
+        "shaft_offset_from_near_end": 12.35,
+        "shaft_offset_from_body_center": 10.25,
+        "shaft_diameter": 5.9,
+        "support_pivot_diameter": 6.0,
+        "basis": "FEETECH STS3215 C001 A/1 drawing closure: 35.0 mm nominal housing height + 1.5 mm combined drive-spline and opposed-pivot projection = 36.5 mm overall axis stack (matches drawing_envelope_mm.axis_stack). Measure final horn-seat stack from the selected horn SKU or vendor STEP before locking U-clevis inner width."
+      },
+      "cable_exit": "Dual 3-pin bus connectors on end opposite output shaft (reserve >= 8 mm plug and bend clearance).",
       "fit_clearance_fdm_mm": {"coupon_cavity_per_side": [0.15, 0.25], "coupon_clearance_hole_diameter_addition": [0.10, 0.30]},
       "verify_note": "Verify the SKU, housing hole centers, horn hardware and cable keep-out on the actual batch or compatible unit. Use the actual case pattern for fixed brackets and confirm horn availability. Apply the coupon allowances to the measured cavity and already sized clearance holes.",
       "sources": [
@@ -362,6 +410,17 @@
         "locating_boss_height_mm": 2.0
       },
       "output": {"type": "shaft for a separate coupler", "shaft_diameter_mm": 5.0, "reference_shaft_projection_mm": 24.0},
+      "axial_chain_mm": {
+        "mounting_face_to_rear": null,
+        "locating_boss_height": 2.0,
+        "locating_boss_diameter": 22.0,
+        "shaft_projection_from_face": 24.0,
+        "shaft_projection_beyond_boss": 22.0,
+        "shaft_diameter": 5.0,
+        "shaft_offset_from_body_center": 0.0,
+        "basis": "MotionKing 17H2A NEMA17 closure: 24.0 mm shaft projection from mounting face = 2.0 mm locating boss + 22.0 mm exposed shaft beyond boss. Body length depends on selected motor SKU (commonly 34, 40, or 48 mm)."
+      },
+      "cable_exit": "Rear side face (4-pin JST-PH connector or flying leads; reserve >= 10 mm plug and bend clearance).",
       "fit_clearance_fdm_mm": {"coupon_cavity_per_side": [0.15, 0.25], "coupon_clearance_hole_diameter_addition": [0.10, 0.30]},
       "verify_note": "Choose a specific motor and check its body length, shaft, pilot boss, thread engagement and wire exit on the actual batch or compatible unit. Use the listed coupon allowances for a removable cavity and already sized clearance holes. Calibrate the locating bore separately.",
       "sources": [
